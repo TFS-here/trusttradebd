@@ -11,10 +11,10 @@ TrustTrade BD is a full-stack web application that enables safe online trading b
 ### Key Highlights
 - 🔒 **Escrow-based payments** powered by SSLCommerz
 - 📦 **Courier integration** via Pathao API
-- 💬 **Real-time chat** between buyers and sellers (Socket.IO)
-- ⚖️ **Dispute resolution** system with admin oversight
+- 💬 **Order-scoped chat** between buyers and sellers (REST + 4s polling, serverless-compatible, with off-platform anti-fraud filter)
+- ⚖️ **Dispute resolution** system with admin oversight & video proof
 - 👛 **Wallet system** for internal fund management
-- 📊 **Admin dashboard** for platform control
+- 📊 **Admin dashboard** for platform control & delivery simulator
 
 ---
 
@@ -38,9 +38,10 @@ TrustTrade BD is a full-stack web application that enables safe online trading b
 4. Buyer confirms delivery → funds released to seller's wallet
 5. Either party can open a **dispute** if needed
 
-### 💬 Real-time Chat
-- Messaging via **Socket.IO** per order thread
-- Buyer ↔ Seller communication within each order
+### 💬 Order Chat & Anti-Fraud Filter
+- Per-order buyer ↔ seller messaging over REST with **4-second HTTP polling** (`GET /api/chat/:orderId`) — intentionally stateless for Vercel Serverless compatibility
+- Built-in regex anti-fraud filter blocking off-platform phone numbers, emails, and direct payment keywords (`bKash`, `Nagad`, `Rocket`, etc.)
+- Browser Notification API alerts for unread messages
 
 ### ⚖️ Dispute Resolution
 - Buyers or sellers can raise disputes on any order
@@ -76,7 +77,7 @@ TrustTrade BD is a full-stack web application that enables safe online trading b
 |---|---|
 | **Node.js / Express** | REST API server |
 | **MongoDB / Mongoose** | Database |
-| **Socket.IO** | Real-time communication |
+| **node-cron** | Scheduled escrow auto-release & stale order checks |
 | **JWT** | Authentication tokens |
 | **SSLCommerz** | Payment gateway (Bangladesh) |
 | **Pathao API** | Courier & delivery integration |
@@ -124,8 +125,8 @@ trustTradeBD/
 │   │   └── IdempotencyKey.model.js
 │   ├── routes/                 # API route definitions
 │   ├── services/               # Business logic services
-│   ├── sockets/                # Socket.IO event handlers
-│   ├── utils/                  # Utility functions
+│   ├── tests/                  # Jest & Supertest unit/integration tests
+│   ├── utils/                  # Utility functions & seeders
 │   └── server.js               # Entry point
 │
 └── vercel.json                 # Vercel deployment config
@@ -211,10 +212,19 @@ npm install
 Edit `client/.env`:
 
 ```env
-VITE_API_URL=http://localhost:5000
+VITE_API_URL=http://localhost:5000/api
 ```
 
-### 4. Run the App
+### 4. Seed Demo Data (Optional)
+
+```bash
+cd server
+npm run seed:demo
+```
+
+This idempotently seeds an Admin, 2 Sellers, 2 pre-funded Buyers, 6 sample products, orders across escrow states, a pending dispute, reviews, and Q&A, and prints the demo login credentials.
+
+### 5. Run the App
 
 **Backend** (from `/server`):
 ```bash
@@ -277,6 +287,21 @@ vercel
 | Password hashing | `bcryptjs` |
 | Stateless auth | `jsonwebtoken` |
 | Duplicate payment prevention | Idempotency keys (MongoDB) |
+
+---
+
+## 🧪 Testing
+
+Run the automated backend unit and integration test suite (uses Jest, Supertest, and `mongodb-memory-server` with a local replica set for ACID transaction testing):
+
+```bash
+cd server
+npm test
+```
+
+## 📐 Architecture & Diagrams
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for system architecture, the escrow state machine, sequence diagrams, and the 10-model ER diagram.
 
 ---
 

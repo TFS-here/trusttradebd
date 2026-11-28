@@ -29,11 +29,11 @@ const { startEscrowCronJob } = require('./controllers/courierEscrow.controller')
 
 const app = express();
 
-// ── Connect to Database ───────────────────────────────────────────
-connectDB();
-
-// ── Start Cron Jobs ───────────────────────────────────────────────
-startEscrowCronJob();
+// ── Connect to Database & Start Cron Jobs (skipped in test env) ──
+if (env.NODE_ENV !== 'test') {
+  connectDB();
+  startEscrowCronJob();
+}
 
 // ── Security headers ──────────────────────────────────────────────
 app.use(helmet());
@@ -152,7 +152,7 @@ const PORT = env.PORT;
 
 // Listen on all network interfaces in standalone / container / Render environments
 // (Vercel serverless exports the app and injects process.env.VERCEL)
-if (!process.env.VERCEL) {
+if (!process.env.VERCEL && env.NODE_ENV !== 'test') {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`🚀 TrustTrade BD server running on port ${PORT} [${env.NODE_ENV}]`);
   });

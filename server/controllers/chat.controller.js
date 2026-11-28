@@ -29,23 +29,23 @@ exports.sendMessage = async (req, res, next) => {
     const senderId = req.user._id;
 
     if (!orderId || (!text && !attachmentUrl)) {
-      return next(new ApiError('Missing orderId or message content.', 400));
+      return next(ApiError.badRequest('Missing orderId or message content.'));
     }
 
     // Basic validation: Ensure order exists
     const order = await Order.findById(orderId);
     if (!order) {
-      return next(new ApiError('Order not found.', 404));
+      return next(ApiError.notFound('Order'));
     }
 
     // Ensure userId is either buyer or seller
     if (order.buyer.toString() !== senderId.toString() && order.seller.toString() !== senderId.toString()) {
-      return next(new ApiError('Unauthorized to send messages in this chat.', 403));
+      return next(ApiError.forbidden('Unauthorized to send messages in this chat.'));
     }
 
     // CRITICAL FRAUD FILTER
     if (!isMessageSafe(text)) {
-      return next(new ApiError('⚠️ Sharing off-platform contact or payment details violates TrustTrade BD safety guidelines.', 400));
+      return next(ApiError.badRequest('⚠️ Sharing off-platform contact or payment details violates TrustTrade BD safety guidelines.'));
     }
 
     const message = await Message.create({
@@ -60,7 +60,7 @@ exports.sendMessage = async (req, res, next) => {
       data: message
     });
   } catch (error) {
-    return next(new ApiError(error.message, 500));
+    return next(ApiError.internal(error.message));
   }
 };
 
@@ -75,11 +75,11 @@ exports.getMessages = async (req, res, next) => {
 
     const order = await Order.findById(orderId);
     if (!order) {
-      return next(new ApiError('Order not found.', 404));
+      return next(ApiError.notFound('Order'));
     }
 
     if (order.buyer.toString() !== userId.toString() && order.seller.toString() !== userId.toString()) {
-      return next(new ApiError('Unauthorized to view this chat.', 403));
+      return next(ApiError.forbidden('Unauthorized to view this chat.'));
     }
 
     const messages = await Message.find({ order: orderId }).sort('createdAt');
@@ -90,6 +90,6 @@ exports.getMessages = async (req, res, next) => {
       data: messages
     });
   } catch (error) {
-    return next(new ApiError(error.message, 500));
+    return next(ApiError.internal(error.message));
   }
 };

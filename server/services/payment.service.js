@@ -205,7 +205,7 @@ class PaymentService {
 
       sessionOrder.transitionEscrow(
         'LOCKED',
-        { _id: 'system', role: 'system' },
+        { _id: null, role: 'system' },
         `Payment verified via SSLCommerz (val_id: ${val_id}). Funds escrowed.`
       );
 

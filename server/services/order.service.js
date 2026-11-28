@@ -137,9 +137,9 @@ class OrderService {
         session
       );
 
-      // Check buyer balance
+      // Check buyer spendable balance (escrowBalance is already separated by lockFunds)
       const buyer = await User.findById(buyerUser._id).session(session);
-      const available = parseFloat((buyer.wallet.balance - buyer.wallet.escrowBalance).toFixed(2));
+      const available = parseFloat((buyer.wallet.balance ?? 0).toFixed(2));
 
       if (available < totalAmount) {
         throw ApiError.badRequest(

@@ -3,13 +3,14 @@ const User = require('../models/User.model');
 const Transaction = require('../models/Transaction.model');
 const ApiError = require('../utils/apiError');
 const SSLCommerzPayment = require('sslcommerz-lts');
+const env = require('../config/env');
 
-const store_id = process.env.SSLC_STORE_ID;
-const store_passwd = process.env.SSLC_STORE_PASSWD;
-const is_live = process.env.SSLC_IS_SANDBOX !== 'true';
+const store_id = env.SSLC.STORE_ID;
+const store_passwd = env.SSLC.STORE_PASSWD;
+const is_live = !env.SSLC.IS_SANDBOX;
 
-const API_URL = process.env.API_URL || 'http://localhost:5000';
-const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:3000';
+const API_URL = env.API_URL;
+const CLIENT_URL = env.CLIENT_URL;
 
 /**
  * GET /api/wallet/balance
@@ -20,9 +21,7 @@ const getBalance = async (req, res, next) => {
     const user = await User.findById(req.user._id).select('wallet name email');
     if (!user) return next(ApiError.notFound('User'));
 
-    const available = parseFloat(
-      (user.wallet.balance - user.wallet.escrowBalance).toFixed(2)
-    );
+    const available = parseFloat((user.wallet.balance ?? 0).toFixed(2));
 
     return res.status(200).json({
       status: 'success',
@@ -280,9 +279,7 @@ const withdraw = async (req, res, next) => {
         wallet: {
           balance:          updatedUser.wallet.balance,
           escrowBalance:    updatedUser.wallet.escrowBalance,
-          availableBalance: parseFloat(
-            (updatedUser.wallet.balance - updatedUser.wallet.escrowBalance).toFixed(2)
-          ),
+          availableBalance: parseFloat((updatedUser.wallet.balance ?? 0).toFixed(2)),
         },
       },
     });

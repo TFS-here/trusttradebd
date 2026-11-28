@@ -14,7 +14,9 @@ const OrderChat = ({ orderId }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [unread, setUnread] = useState(0);
   const scrollRef = useRef(null);
-  const lastCountRef = useRef(0);
+  const lastReadCountRef = useRef(0);
+  const lastSeenCountRef = useRef(0);
+  const initializedRef = useRef(false);
 
   // ── Browser Notifications Permission ─────────────────────────
   useEffect(() => {
@@ -28,28 +30,48 @@ const OrderChat = ({ orderId }) => {
     try {
       const { data } = await chatApi.getMessages(orderId);
       const msgs = data.data || [];
-      
-      // Check for new messages when chat is closed
-      if (!isOpen && msgs.length > lastCountRef.current) {
-        const newCount = msgs.length - lastCountRef.current;
-        setUnread(newCount);
-        
-        // Trigger browser notification
-        if ('Notification' in window && Notification.permission === 'granted' && newCount > 0) {
-          const latestMsg = msgs[msgs.length - 1];
+
+      // On first load, sync counts to existing history without firing notifications
+      if (!initializedRef.current) {
+        initializedRef.current = true;
+        lastSeenCountRef.current = msgs.length;
+        lastReadCountRef.current = msgs.length;
+        setMessages(msgs);
+        return;
+      }
+
+      // Check for newly arrived messages since the last poll
+      if (!isOpen && msgs.length > lastSeenCountRef.current) {
+        setUnread(msgs.length - lastReadCountRef.current);
+
+        const latestMsg = msgs[msgs.length - 1];
+        const senderId = latestMsg?.sender?._id || latestMsg?.sender;
+        const isFromOtherUser = !user?._id || senderId !== user._id;
+
+        // Trigger browser notification once per new incoming message
+        if (isFromOtherUser && 'Notification' in window && Notification.permission === 'granted') {
           const notifText = latestMsg.text || 'Sent an image';
           new Notification('New message in TrustTrade', {
             body: notifText,
-            icon: '/favicon.ico' // Or any suitable icon
+            icon: '/favicon.ico'
           });
         }
       }
-      
+
+      lastSeenCountRef.current = msgs.length;
+      if (isOpen) {
+        lastReadCountRef.current = msgs.length;
+      }
       setMessages(msgs);
     } catch {
       // Silent fail on polling
     }
-  }, [orderId, isOpen]);
+  }, [orderId, isOpen, user?._id]);
+
+  // Reset initialization only when switching orders
+  useEffect(() => {
+    initializedRef.current = false;
+  }, [orderId]);
 
   // Initial fetch + polling
   useEffect(() => {
@@ -69,7 +91,8 @@ const OrderChat = ({ orderId }) => {
   useEffect(() => {
     if (isOpen) {
       setUnread(0);
-      lastCountRef.current = messages.length;
+      lastReadCountRef.current = messages.length;
+      lastSeenCountRef.current = messages.length;
     }
   }, [isOpen, messages.length]);
 

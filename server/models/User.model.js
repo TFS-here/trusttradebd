@@ -132,9 +132,9 @@ userSchema.index({ role: 1 });
 userSchema.index({ isBlocked: 1 });
 userSchema.index({ createdAt: -1 });
 
-// ── Virtual: available balance (balance not locked in escrow) ─────
+// ── Virtual: available balance (wallet.balance is already spendable; escrowBalance is held separately) ──
 userSchema.virtual('availableBalance').get(function () {
-  return parseFloat((this.wallet.balance - this.wallet.escrowBalance).toFixed(2));
+  return parseFloat((this.wallet?.balance ?? 0).toFixed(2));
 });
 
 // ── Pre-save: hash password ───────────────────────────────────────

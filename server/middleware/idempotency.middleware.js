@@ -91,8 +91,8 @@ async function _processIdempotency(key, routeName, req, res, next) {
       },
       {
         upsert: true,
-        new: true,            // Return the document after upsert
-        rawResult: true,      // Gives us `lastErrorObject.updatedExisting`
+        new: true,                   // Return the document after upsert
+        includeResultMetadata: true, // Mongoose 8+ metadata with lastErrorObject.updatedExisting
       }
     );
 
