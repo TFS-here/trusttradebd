@@ -17,6 +17,16 @@ const OrderChat = ({ orderId }) => {
   const lastReadCountRef = useRef(0);
   const lastSeenCountRef = useRef(0);
   const initializedRef = useRef(false);
+  const isNearBottomRef = useRef(true);
+  const forceScrollRef = useRef(false);
+  const wasOpenRef = useRef(false);
+  const prevRenderedCountRef = useRef(0);
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  };
 
   // ── Browser Notifications Permission ─────────────────────────
   useEffect(() => {
@@ -62,7 +72,11 @@ const OrderChat = ({ orderId }) => {
       if (isOpen) {
         lastReadCountRef.current = msgs.length;
       }
-      setMessages(msgs);
+      setMessages((prev) => {
+        const sameLength = prev.length === msgs.length;
+        const sameTail = prev[prev.length - 1]?._id === msgs[msgs.length - 1]?._id;
+        return sameLength && sameTail ? prev : msgs;
+      });
     } catch {
       // Silent fail on polling
     }
@@ -80,10 +94,20 @@ const OrderChat = ({ orderId }) => {
     return () => clearInterval(interval);
   }, [fetchMessages]);
 
-  // Auto-scroll to bottom when messages change and chat is open
+  // Auto-scroll only when chat opens, user sends a message, or new messages arrive while near the bottom
   useEffect(() => {
-    if (isOpen && scrollRef.current) {
+    const justOpened = isOpen && !wasOpenRef.current;
+    wasOpenRef.current = isOpen;
+
+    const hasNewMessages = messages.length > prevRenderedCountRef.current;
+    prevRenderedCountRef.current = messages.length;
+
+    if (!isOpen || !scrollRef.current) return;
+
+    if (justOpened || forceScrollRef.current || (hasNewMessages && isNearBottomRef.current)) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+      forceScrollRef.current = false;
+      isNearBottomRef.current = true;
     }
   }, [messages, isOpen]);
 
@@ -137,6 +161,7 @@ const OrderChat = ({ orderId }) => {
       
       setText('');
       setImageFile(null);
+      forceScrollRef.current = true;
       await fetchMessages();
     } catch (err) {
       setError(err.response?.data?.message || err.message || 'Failed to send message.');
@@ -231,7 +256,7 @@ const OrderChat = ({ orderId }) => {
             </div>
 
             {/* Messages Area */}
-            <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-3 space-y-1 scroll-smooth">
+            <div ref={scrollRef} onScroll={handleScroll} className="flex-1 overflow-y-auto px-4 py-3 space-y-1 scroll-smooth">
               {messages.length === 0 ? (
                 <div className="flex flex-col items-center justify-center h-full text-center">
                   <div className="w-12 h-12 rounded-full bg-violet-500/10 flex items-center justify-center mb-3">
