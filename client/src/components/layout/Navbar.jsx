@@ -1,74 +1,85 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Link, NavLink, useNavigate, useLocation } from 'react-router-dom';
-import { motion, AnimatePresence, useMotionValue, useSpring } from 'framer-motion';
+import { ChevronDown, LogOut, Menu, Moon, ShoppingCart, Sun, Wallet, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useCart } from '../../context/CartContext';
-import CartDrawer from '../cart/CartDrawer';
 import LogoIcon from '../brand/LogoIcon';
+import CartDrawer from '../cart/CartDrawer';
+import Button from '../ui/Button';
 
-// ── Logo ──────────────────────────────────────────────────────────
-const Logo = () => (
-  <Link to="/" className="flex items-center gap-2.5 shrink-0 group">
-    <LogoIcon size="md" />
-    <div className="flex flex-col leading-none">
-      <span className="font-extrabold text-lg tracking-tight text-white">
-        TrustTrade
-      </span>
-      <span className="text-[10px] font-bold tracking-[0.25em] uppercase text-amber-400/80">
-        Bangladesh
-      </span>
-    </div>
-  </Link>
-);
+const ROLE_LABELS = {
+  buyer: 'Buyer',
+  seller: 'Seller',
+  admin: 'Admin',
+};
 
-// ── Magnetic Button wrapper ───────────────────────────────────────
-const MagneticButton = ({ children, className = '', onClick, disabled }) => {
-  const ref = useRef(null);
-  const x = useMotionValue(0);
-  const y = useMotionValue(0);
-  const springX = useSpring(x, { stiffness: 300, damping: 20 });
-  const springY = useSpring(y, { stiffness: 300, damping: 20 });
+const USER_MENU_LINKS = {
+  buyer: [
+    { label: 'My orders', to: '/orders' },
+    { label: 'Wallet', to: '/wallet' },
+    { label: 'Profile', to: '/profile' },
+  ],
+  seller: [
+    { label: 'Dashboard', to: '/seller/dashboard' },
+    { label: 'Products', to: '/seller/products' },
+    { label: 'Orders', to: '/seller/orders' },
+    { label: 'Reviews & Q&A', to: '/seller/reviews' },
+    { label: 'Wallet', to: '/wallet' },
+    { label: 'Profile', to: '/profile' },
+  ],
+  admin: [{ label: 'Admin dashboard', to: '/admin/dashboard' }],
+};
 
-  const handleMouse = (e) => {
-    const rect = ref.current?.getBoundingClientRect();
-    if (!rect) return;
-    const cx = rect.left + rect.width  / 2;
-    const cy = rect.top  + rect.height / 2;
-    x.set((e.clientX - cx) * 0.25);
-    y.set((e.clientY - cy) * 0.25);
-  };
+const getInitials = (name = '') => {
+  const parts = String(name).trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'U';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+};
+
+const UserAvatar = ({ user }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  if (user?.avatar && !imgFailed) {
+    return (
+      <img
+        src={user.avatar}
+        alt={user.name || 'User avatar'}
+        onError={() => setImgFailed(true)}
+        className="w-8 h-8 rounded-md object-cover border border-border-light dark:border-border shrink-0"
+      />
+    );
+  }
 
   return (
-    <motion.button
-      ref={ref}
-      style={{ x: springX, y: springY }}
-      onMouseMove={handleMouse}
-      onMouseLeave={() => { x.set(0); y.set(0); }}
-      onClick={onClick}
-      disabled={disabled}
-      className={className}
+    <span
+      aria-hidden="true"
+      className="w-8 h-8 rounded-md bg-canvas-light dark:bg-surface-raised border border-border-light dark:border-border text-ink-primary-light dark:text-ink-primary text-[12px] font-semibold flex items-center justify-center shrink-0"
     >
-      {children}
-    </motion.button>
+      {getInitials(user?.name)}
+    </span>
   );
 };
 
-// ── Nav link ──────────────────────────────────────────────────────
-const NavItem = ({ to, children, end }) => (
-  <NavLink to={to} end={end}
+const NavItem = ({ to, end, children }) => (
+  <NavLink
+    to={to}
+    end={end}
     className={({ isActive }) =>
-      `relative text-sm font-medium transition-colors duration-200 py-1 group
-       ${isActive ? 'text-violet-400' : 'text-zinc-400 hover:text-zinc-100'}`
+      `relative h-14 inline-flex items-center text-[14px] font-medium transition-colors duration-150 ${
+        isActive
+          ? 'text-ink-primary-light dark:text-ink-primary'
+          : 'text-ink-secondary-light dark:text-ink-secondary hover:text-ink-primary-light dark:hover:text-ink-primary'
+      }`
     }
   >
     {({ isActive }) => (
       <>
-        {children}
+        <span>{children}</span>
         {isActive && (
-          <motion.div
-            layoutId="nav-indicator"
-            className="absolute -bottom-0.5 left-0 right-0 h-px bg-violet-400"
-            style={{ boxShadow: '0 0 8px rgba(139,92,246,0.8)' }}
+          <span
+            aria-hidden="true"
+            className="absolute bottom-0 left-0 right-0 h-[2px] bg-brand-light-500 dark:bg-brand-500"
           />
         )}
       </>
@@ -76,109 +87,124 @@ const NavItem = ({ to, children, end }) => (
   </NavLink>
 );
 
-// ── User dropdown ────────────────────────────────────────────────
 const UserMenu = ({ user, onLogout }) => {
   const [open, setOpen] = useState(false);
   const location = useLocation();
-  
-  useEffect(() => { setOpen(false); }, [location.pathname]);
+  const menuRef = useRef(null);
 
-  const roleLabelMap = { buyer: 'Buyer', seller: 'Seller', admin: 'Admin' };
+  useEffect(() => {
+    setOpen(false);
+  }, [location.pathname, location.search]);
 
-  const menuItems = {
-    buyer:  [{ label: 'My Orders', to: '/orders' }, { label: 'Wallet', to: '/wallet' }, { label: 'Profile', to: '/profile' }],
-    seller: [{ label: 'Dashboard', to: '/seller/dashboard' }, { label: 'Products', to: '/seller/products' }, { label: 'Orders', to: '/seller/orders' }, { label: 'Reviews & Q&A', to: '/seller/reviews' }, { label: 'Wallet', to: '/wallet' }, { label: 'Profile', to: '/profile' }],
-    admin:  [{ label: 'Dashboard', to: '/admin/dashboard' }],
-  };
+  useEffect(() => {
+    if (!open) return undefined;
+    const handleKey = (e) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    const handleClickOutside = (e) => {
+      if (menuRef.current && !menuRef.current.contains(e.target)) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => {
+      window.removeEventListener('keydown', handleKey);
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [open]);
 
-  const items = menuItems[user.role] || [];
+  const items = USER_MENU_LINKS[user.role] || [];
   const available = user.wallet?.availableBalance ?? user.wallet?.balance ?? 0;
 
   return (
-    <div className="relative">
-      <button onClick={() => setOpen(v => !v)}
-        className="flex items-center gap-2.5 px-2 py-1.5 rounded-xl hover:bg-white/5
-                   border border-transparent hover:border-white/10 transition-all duration-200">
-        <div className="relative">
-          <img
-            src={user.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(user.name)}&background=7C3AED&color=fff&size=64`}
-            alt={user.name}
-            className="w-8 h-8 rounded-full object-cover ring-2 ring-violet-500/30"
-          />
-          <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 bg-emerald-400 rounded-full border-2 border-surface-0" />
-        </div>
+    <div ref={menuRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        className="flex items-center gap-2 px-1.5 py-1 rounded-md border border-transparent hover:bg-canvas-light dark:hover:bg-surface-raised hover:border-border-hairline-light dark:hover:border-border-hairline transition-colors duration-150"
+      >
+        <UserAvatar user={user} />
         <div className="hidden sm:block text-left">
-          <p className="text-sm font-semibold text-zinc-100 leading-none">{user.name}</p>
-          <p className="text-xs text-violet-400 mt-0.5">{roleLabelMap[user.role]}</p>
+          <p className="text-[13px]/[1.2] font-semibold text-ink-primary-light dark:text-ink-primary">
+            {user.name}
+          </p>
+          <p className="text-[12px]/[1.2] text-ink-secondary-light dark:text-ink-secondary mt-0.5">
+            {ROLE_LABELS[user.role] || 'Account'}
+          </p>
         </div>
-        <svg className={`w-4 h-4 text-zinc-500 transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
-             fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-        </svg>
+        <ChevronDown
+          aria-hidden="true"
+          strokeWidth={1.5}
+          className={`w-4 h-4 text-ink-tertiary-light dark:text-ink-tertiary transition-transform duration-150 ${
+            open ? 'rotate-180' : ''
+          }`}
+        />
       </button>
 
-      <motion.div
-        initial={false}
-        animate={open ? "open" : "closed"}
-        variants={{ open: { opacity: 1, display: 'block' }, closed: { opacity: 0, display: 'none' } }}
-        className="fixed inset-0 z-30" 
-        onClick={() => setOpen(false)} 
-      />
-      
-      <motion.div
-        initial={false}
-        animate={open ? "open" : "closed"}
-        variants={{
-          open: { opacity: 1, y: 0, scale: 1, pointerEvents: 'auto' },
-          closed: { opacity: 0, y: 8, scale: 0.95, pointerEvents: 'none' }
-        }}
-        transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-        className="absolute right-0 top-full mt-2 w-56 z-40 card-glass rounded-2xl
-                   shadow-[0_20px_60px_rgba(0,0,0,0.5)] overflow-hidden"
-      >
-        {/* User info */}
-        <div className="px-4 py-3 border-b border-white/8">
-          <p className="text-sm font-semibold text-zinc-100 truncate">{user.name}</p>
-          <p className="text-xs text-zinc-500 truncate mt-0.5">{user.email}</p>
-          {user.wallet && (
-            <div className="mt-2 flex items-center gap-1.5">
-              <div className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-              <span className="text-xs text-emerald-400 font-semibold">
-                ৳{available.toLocaleString('en-BD')} available
-              </span>
-            </div>
-          )}
-        </div>
+      {open && (
+        <div
+          role="menu"
+          className="absolute right-0 top-full mt-2 w-60 z-40 rounded-lg bg-surface-light dark:bg-surface-raised border border-border-light dark:border-border shadow-overlay-light dark:shadow-overlay overflow-hidden"
+        >
+          <div className="px-4 py-3 border-b border-border-hairline-light dark:border-border-hairline">
+            <p className="text-[14px] font-semibold text-ink-primary-light dark:text-ink-primary truncate">
+              {user.name}
+            </p>
+            <p className="text-[12px] text-ink-tertiary-light dark:text-ink-tertiary truncate mt-0.5">
+              {user.email}
+            </p>
+            {user.wallet && user.role !== 'admin' && (
+              <div className="mt-2 flex items-center justify-between text-[12px]">
+                <span className="text-ink-secondary-light dark:text-ink-secondary">Available</span>
+                <span className="font-mono tabular-nums font-medium text-ink-primary-light dark:text-ink-primary">
+                  ৳{available.toLocaleString('en-BD')}
+                </span>
+              </div>
+            )}
+          </div>
 
-        {/* Menu items */}
-        <div className="py-1">
-          {items.map(item => (
-            <Link key={item.to} to={item.to} onClick={() => setOpen(false)}
-              className="flex items-center gap-3 px-4 py-2.5 text-sm text-zinc-300
-                         hover:text-white hover:bg-violet-500/10 transition-colors">
-              {item.label}
-            </Link>
-          ))}
-        </div>
+          <div className="py-1">
+            {items.map((item) => (
+              <Link
+                key={item.to}
+                role="menuitem"
+                to={item.to}
+                onClick={() => setOpen(false)}
+                className="block px-4 py-2 text-[14px] text-ink-secondary-light dark:text-ink-secondary hover:text-ink-primary-light dark:hover:text-ink-primary hover:bg-canvas-light dark:hover:bg-surface transition-colors duration-150"
+              >
+                {item.label}
+              </Link>
+            ))}
+          </div>
 
-        {/* Sign out */}
-        <div className="border-t border-white/8 py-1">
-          <button onClick={() => { setOpen(false); onLogout(); }}
-            className="w-full text-left flex items-center gap-3 px-4 py-2.5 text-sm
-                       text-rose-400 hover:bg-rose-500/10 transition-colors">
-            <svg className="w-4 h-4 pointer-events-none" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round"
-                d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9" />
-            </svg>
-            Sign out
-          </button>
+          <div className="border-t border-border-hairline-light dark:border-border-hairline py-1">
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onLogout();
+              }}
+              className="w-full text-left flex items-center gap-2 px-4 py-2 text-[14px] text-status-hold-light dark:text-[#D17B84] hover:bg-canvas-light dark:hover:bg-surface transition-colors duration-150"
+            >
+              <LogOut aria-hidden="true" className="w-4 h-4" strokeWidth={1.5} />
+              <span>Sign out</span>
+            </button>
+          </div>
         </div>
-      </motion.div>
+      )}
     </div>
   );
 };
 
-// ── Main Navbar ───────────────────────────────────────────────────
+const getInitialTheme = () => {
+  if (typeof document === 'undefined') return 'dark';
+  return document.documentElement.classList.contains('light') ? 'light' : 'dark';
+};
+
 const Navbar = () => {
   const { user, logout } = useAuth();
   const { totalItems } = useCart();
@@ -186,142 +212,293 @@ const Navbar = () => {
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
+  const [theme, setTheme] = useState(getInitialTheme);
 
-  // Close menus on route change
   useEffect(() => {
     setMobileOpen(false);
-  }, [location.pathname]);
+  }, [location.pathname, location.search]);
 
-  const handleLogout = async () => { await logout(); navigate('/login'); };
+  useEffect(() => {
+    if (!mobileOpen) return undefined;
+    const handleKey = (e) => {
+      if (e.key === 'Escape') setMobileOpen(false);
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [mobileOpen]);
+
+  const toggleTheme = () => {
+    const next = theme === 'dark' ? 'light' : 'dark';
+    const root = document.documentElement;
+    if (next === 'light') {
+      root.classList.remove('dark');
+      root.classList.add('light');
+    } else {
+      root.classList.remove('light');
+      root.classList.add('dark');
+    }
+    try {
+      localStorage.setItem('tt_theme', next);
+    } catch {
+      // ignore storage failure
+    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', next === 'light' ? '#F2F4F1' : '#0D110F');
+    }
+    setTheme(next);
+  };
+
+  const handleLogout = async () => {
+    await logout();
+    navigate('/login');
+  };
+
+  const hasAdminToken = Boolean(localStorage.getItem('tt_admin_token'));
 
   const navLinks =
     user?.role === 'seller'
-      ? [{ label: 'Dashboard', to: '/seller/dashboard' }, { label: 'Browse', to: '/', end: true }, { label: 'Products', to: '/seller/products' }, { label: 'Orders', to: '/seller/orders' }]
+      ? [
+          { label: 'Dashboard', to: '/seller/dashboard' },
+          { label: 'Browse', to: '/', end: true },
+          { label: 'Products', to: '/seller/products' },
+          { label: 'Orders', to: '/seller/orders' },
+        ]
       : user?.role === 'admin'
       ? [{ label: 'Dashboard', to: '/admin/dashboard' }]
-      : [{ label: 'Browse', to: '/', end: true }, { label: 'My Orders', to: '/orders' }];
+      : [
+          { label: 'Browse', to: '/', end: true },
+          { label: 'My orders', to: '/orders' },
+        ];
+
+  const availableBalance = user?.wallet?.availableBalance ?? 0;
 
   return (
     <>
-      <header className="sticky top-0 z-20">
-        {/* Glass background */}
-        <div className="absolute inset-0 bg-surface-0/80 backdrop-blur-xl border-b border-white/5" />
+      <header className="sticky top-0 z-30 bg-surface-light dark:bg-surface border-b border-border-hairline-light dark:border-border-hairline">
+        <nav
+          aria-label="Primary"
+          className="max-w-7xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-4"
+        >
+          {/* Left: Brand mark */}
+          <Link to="/" className="flex items-center gap-2 min-w-0 shrink">
+            <LogoIcon size="md" />
+            <span className="font-sans font-semibold text-[15px] sm:text-[16px] tracking-tight text-ink-primary-light dark:text-ink-primary truncate">
+              TrustTrade BD
+            </span>
+          </Link>
 
-        <nav className="relative max-w-7xl mx-auto px-4 h-14 flex items-center justify-between gap-4">
-          <Logo />
+          {/* Right cluster: links, wallet chip, cart, theme, user menu (desktop), drawer toggle (mobile) */}
+          <div className="flex items-center gap-1.5 sm:gap-4 shrink-0">
+            {user && (
+              <div className="hidden md:flex items-center gap-6 mr-1">
+                {navLinks.map((link) => (
+                  <NavItem key={link.to} to={link.to} end={link.end}>
+                    {link.label}
+                  </NavItem>
+                ))}
+              </div>
+            )}
 
-          {/* Desktop nav */}
-          {user && (
-            <div className="hidden md:flex items-center gap-6">
-              {navLinks.map(l => (
-                <NavItem key={l.to} to={l.to} end={l.end}>{l.label}</NavItem>
-              ))}
-            </div>
-          )}
-
-          {/* Right side */}
-          <div className="flex items-center gap-2">
             {user ? (
-              <>
-                {/* Wallet quick balance */}
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                {/* Wallet quick-balance chip — always visible */}
                 {user.role !== 'admin' && (
-                  <Link to="/wallet"
-                    className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl
-                               text-xs font-semibold text-emerald-400 bg-emerald-400/10
-                               border border-emerald-400/20 hover:bg-emerald-400/15 transition-all">
-                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round"
-                        d="M21 12a2.25 2.25 0 00-2.25-2.25H15a3 3 0 11-6 0H5.25A2.25 2.25 0 003 12m18 0v6a2.25 2.25 0 01-2.25 2.25H5.25A2.25 2.25 0 013 18v-6m18 0V9M3 12V9m18 0a2.25 2.25 0 00-2.25-2.25H5.25A2.25 2.25 0 003 9m18 0V6a2.25 2.25 0 00-2.25-2.25H5.25A2.25 2.25 0 003 6v3" />
-                    </svg>
-                    ৳{(user.wallet?.availableBalance ?? 0).toLocaleString('en-BD')}
+                  <Link
+                    to="/wallet"
+                    aria-label={`Wallet balance ৳${availableBalance.toLocaleString('en-BD')}`}
+                    className="inline-flex items-center gap-1 sm:gap-1.5 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-sm font-mono tabular-nums text-[12px] sm:text-[13px] font-medium bg-seal-light/[0.12] dark:bg-seal/[0.12] border border-seal-light/25 dark:border-seal/25 text-ink-primary-light dark:text-ink-primary hover:border-seal-light/50 dark:hover:border-seal/50 transition-colors duration-150"
+                  >
+                    <Wallet
+                      aria-hidden="true"
+                      className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-seal-light dark:text-seal shrink-0"
+                      strokeWidth={1.5}
+                    />
+                    <span>৳{availableBalance.toLocaleString('en-BD')}</span>
                   </Link>
                 )}
 
-                {/* Cart */}
+                {/* Cart button — always visible for buyers */}
                 {user.role === 'buyer' && (
-                  <MagneticButton onClick={() => setCartOpen(true)}
-                    className="relative p-2 rounded-xl text-zinc-400 hover:text-violet-400
-                               hover:bg-violet-500/10 transition-all border border-transparent
-                               hover:border-violet-500/20">
-                    <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round"
-                        d="M2.25 3h1.386c.51 0 .955.343 1.087.835l.383 1.437M7.5 14.25a3 3 0 00-3 3h15.75m-12.75-3h11.218c1.121-2.3 2.1-4.684 2.924-7.138a60.114 60.114 0 00-16.536-1.84M7.5 14.25L5.106 5.272M6 20.25a.75.75 0 11-1.5 0 .75.75 0 011.5 0zm12.75 0a.75.75 0 11-1.5 0 .75.75 0 011.5 0z" />
-                    </svg>
-                    <AnimatePresence>
-                      {totalItems > 0 && (
-                        <motion.span
-                          initial={{ scale: 0 }} animate={{ scale: 1 }} exit={{ scale: 0 }}
-                          className="absolute -top-1 -right-1 w-4 h-4 bg-violet-500 text-white
-                                     text-[10px] font-bold rounded-full flex items-center justify-center
-                                     shadow-glow-violet">
-                          {totalItems > 9 ? '9+' : totalItems}
-                        </motion.span>
-                      )}
-                    </AnimatePresence>
-                  </MagneticButton>
+                  <button
+                    type="button"
+                    onClick={() => setCartOpen(true)}
+                    aria-label={totalItems > 0 ? `Open cart (${totalItems} items)` : 'Open cart'}
+                    className="relative p-2 rounded-md text-ink-secondary-light dark:text-ink-secondary hover:text-ink-primary-light dark:hover:text-ink-primary hover:bg-canvas-light dark:hover:bg-surface-raised transition-colors duration-150"
+                  >
+                    <ShoppingCart aria-hidden="true" className="w-[18px] h-[18px]" strokeWidth={1.5} />
+                    {totalItems > 0 && (
+                      <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-sm bg-brand-light-500 dark:bg-brand-500 text-ink-primary font-mono tabular-nums text-[11px] font-semibold flex items-center justify-center">
+                        {totalItems > 9 ? '9+' : totalItems}
+                      </span>
+                    )}
+                  </button>
                 )}
 
-                <UserMenu user={user} onLogout={handleLogout} />
-
-                {/* Mobile hamburger */}
-                <button onClick={() => setMobileOpen(v => !v)}
-                  className="md:hidden p-2 rounded-xl text-zinc-400 hover:text-white hover:bg-white/5 transition">
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                    {mobileOpen
-                      ? <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                      : <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />}
-                  </svg>
+                <button
+                  type="button"
+                  onClick={toggleTheme}
+                  aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                  className="p-2 rounded-md text-ink-secondary-light dark:text-ink-secondary hover:text-ink-primary-light dark:hover:text-ink-primary hover:bg-canvas-light dark:hover:bg-surface-raised transition-colors duration-150"
+                >
+                  {theme === 'dark' ? (
+                    <Sun aria-hidden="true" className="w-[18px] h-[18px]" strokeWidth={1.5} />
+                  ) : (
+                    <Moon aria-hidden="true" className="w-[18px] h-[18px]" strokeWidth={1.5} />
+                  )}
                 </button>
-              </>
+
+                <div className="hidden md:block">
+                  <UserMenu user={user} onLogout={handleLogout} />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setMobileOpen(true)}
+                  aria-label="Open navigation menu"
+                  aria-expanded={mobileOpen}
+                  className="md:hidden p-2 rounded-md text-ink-secondary-light dark:text-ink-secondary hover:text-ink-primary-light dark:hover:text-ink-primary hover:bg-canvas-light dark:hover:bg-surface-raised transition-colors duration-150"
+                >
+                  <Menu aria-hidden="true" className="w-[18px] h-[18px]" strokeWidth={1.5} />
+                </button>
+              </div>
             ) : (
-              <div className="flex items-center gap-2">
-                {localStorage.getItem('tt_admin_token') && (
-                  <Link to="/admin/dashboard" className="hidden sm:block btn-secondary text-sm px-4 py-2 bg-violet-500/10 border-violet-500/20 text-violet-400 hover:bg-violet-500/20">
-                    Return to Admin
+              <div className="flex items-center gap-1.5 sm:gap-3">
+                <button
+                  type="button"
+                  onClick={toggleTheme}
+                  aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                  className="p-2 rounded-md text-ink-secondary-light dark:text-ink-secondary hover:text-ink-primary-light dark:hover:text-ink-primary hover:bg-canvas-light dark:hover:bg-surface-raised transition-colors duration-150"
+                >
+                  {theme === 'dark' ? (
+                    <Sun aria-hidden="true" className="w-[18px] h-[18px]" strokeWidth={1.5} />
+                  ) : (
+                    <Moon aria-hidden="true" className="w-[18px] h-[18px]" strokeWidth={1.5} />
+                  )}
+                </button>
+
+                {hasAdminToken && (
+                  <Link
+                    to="/admin/dashboard"
+                    className="hidden sm:inline-flex text-[14px] font-medium text-ink-secondary-light dark:text-ink-secondary hover:text-ink-primary-light dark:hover:text-ink-primary px-2 py-1.5 transition-colors duration-150"
+                  >
+                    Admin panel
                   </Link>
                 )}
-                <Link to="/login" className="btn-ghost text-sm px-4 py-2">Sign in</Link>
-                <Link to="/register" className="btn-primary text-sm px-4 py-2">Get started</Link>
+
+                <Link
+                  to="/login"
+                  className="text-[13px] sm:text-[14px] font-medium text-ink-secondary-light dark:text-ink-secondary hover:text-ink-primary-light dark:hover:text-ink-primary px-2 sm:px-2.5 py-1.5 transition-colors duration-150 whitespace-nowrap"
+                >
+                  Sign in
+                </Link>
+
+                <Button as={Link} to="/register" variant="primary" size="sm" className="whitespace-nowrap">
+                  Get started
+                </Button>
               </div>
             )}
           </div>
         </nav>
+      </header>
 
-        <motion.div
-          initial={false}
-          animate={mobileOpen ? "open" : "closed"}
-          variants={{
-            open: { height: 'auto', opacity: 1, pointerEvents: 'auto' },
-            closed: { height: 0, opacity: 0, pointerEvents: 'none' }
-          }}
-          className="md:hidden border-t border-white/5 overflow-hidden relative bg-surface-0/95 backdrop-blur-xl"
+      {/* Mobile navigation drawer — Level 2 surface */}
+      {mobileOpen && user && (
+        <div
+          className="md:hidden fixed inset-0 z-50 flex justify-end"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation menu"
         >
-          <div 
-            className="px-4 py-3 space-y-1"
+          <div
+            aria-hidden="true"
             onClick={() => setMobileOpen(false)}
+            className="fixed inset-0 z-0 bg-canvas-light/70 dark:bg-canvas/70"
+          />
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative z-10 h-full w-72 max-w-[85vw] bg-surface-light dark:bg-surface-raised border-l border-border-light dark:border-border rounded-l-lg shadow-overlay-light dark:shadow-overlay flex flex-col"
           >
-            {user ? (
-              navLinks.map(l => (
-                <NavLink key={l.to} to={l.to} end={l.end}
+            <div className="flex items-center justify-between px-4 h-14 border-b border-border-hairline-light dark:border-border-hairline shrink-0">
+              <span className="text-[14px] font-semibold text-ink-primary-light dark:text-ink-primary">
+                Menu
+              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMobileOpen(false);
+                }}
+                aria-label="Close navigation menu"
+                className="relative z-20 inline-flex items-center justify-center w-9 h-9 -mr-1 rounded-md text-ink-secondary-light dark:text-ink-secondary hover:text-ink-primary-light dark:hover:text-ink-primary hover:bg-canvas-light dark:hover:bg-surface transition-colors duration-150 cursor-pointer"
+              >
+                <X aria-hidden="true" className="w-[18px] h-[18px]" strokeWidth={1.5} />
+              </button>
+            </div>
+
+            <div className="px-4 py-3 border-b border-border-hairline-light dark:border-border-hairline flex items-center gap-3 shrink-0">
+              <UserAvatar user={user} />
+              <div className="min-w-0">
+                <p className="text-[14px] font-semibold text-ink-primary-light dark:text-ink-primary truncate">
+                  {user.name}
+                </p>
+                <p className="text-[12px] text-ink-tertiary-light dark:text-ink-tertiary truncate">
+                  {ROLE_LABELS[user.role] || 'Account'} · {user.email}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto py-3">
+              {navLinks.map((link) => (
+                <NavLink
+                  key={link.to}
+                  to={link.to}
+                  end={link.end}
+                  onClick={() => setMobileOpen(false)}
                   className={({ isActive }) =>
-                    `block px-3 py-2.5 rounded-xl text-sm font-medium transition
-                     ${isActive ? 'bg-violet-500/15 text-violet-400' : 'text-zinc-400 hover:bg-white/5 hover:text-white'}`
+                    `flex items-center px-5 py-2.5 text-[14px] font-medium border-l-[3px] transition-colors duration-150 ${
+                      isActive
+                        ? 'border-brand-light-500 dark:border-brand-500 text-ink-primary-light dark:text-ink-primary bg-canvas-light/60 dark:bg-surface/60'
+                        : 'border-transparent text-ink-secondary-light dark:text-ink-secondary hover:text-ink-primary-light dark:hover:text-ink-primary'
+                    }`
                   }
                 >
-                  {l.label}
+                  {link.label}
                 </NavLink>
-              ))
-            ) : (
-              localStorage.getItem('tt_admin_token') && (
-                <Link to="/admin/dashboard" onClick={() => setMobileOpen(false)}
-                  className="block px-3 py-2.5 rounded-xl text-sm font-medium transition text-violet-400 hover:bg-violet-500/15">
-                  Return to Admin
-                </Link>
-              )
-            )}
+              ))}
+
+              <div className="mt-3 pt-3 border-t border-border-hairline-light dark:border-border-hairline">
+                {(USER_MENU_LINKS[user.role] || [])
+                  .filter((item) => !navLinks.some((nav) => nav.to === item.to))
+                  .map((item) => (
+                    <Link
+                      key={`mob-${item.to}`}
+                      to={item.to}
+                      onClick={() => setMobileOpen(false)}
+                      className="block px-5 py-2.5 text-[14px] text-ink-secondary-light dark:text-ink-secondary hover:text-ink-primary-light dark:hover:text-ink-primary transition-colors duration-150"
+                    >
+                      {item.label}
+                    </Link>
+                  ))}
+              </div>
+            </div>
+
+            <div className="p-4 border-t border-border-hairline-light dark:border-border-hairline shrink-0">
+              <Button
+                variant="ghost"
+                className="w-full justify-start text-status-hold-light dark:text-[#D17B84]"
+                onClick={() => {
+                  setMobileOpen(false);
+                  handleLogout();
+                }}
+              >
+                <LogOut aria-hidden="true" className="w-4 h-4" strokeWidth={1.5} />
+                <span>Sign out</span>
+              </Button>
+            </div>
           </div>
-        </motion.div>
-      </header>
+        </div>
+      )}
 
       <CartDrawer open={cartOpen} onClose={() => setCartOpen(false)} />
     </>

@@ -1,9 +1,9 @@
-import { Mail } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
-import { motion } from 'framer-motion';
+import { Mail } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import LogoIcon from '../../components/brand/LogoIcon';
+import Button from '../../components/ui/Button';
 
 const LoginPage = () => {
   const { login } = useAuth();
@@ -11,111 +11,147 @@ const LoginPage = () => {
   const location = useLocation();
   const from = location.state?.from?.pathname;
 
-  const [form, setForm]         = useState({ email: '', password: '' });
-  const [error, setError]       = useState('');
+  const [form, setForm] = useState({ email: '', password: '' });
+  const [error, setError] = useState('');
   const [unverified, setUnverified] = useState(false);
-  const [loading, setLoading]   = useState(false);
+  const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.email || !form.password) { setError('Email and password are required.'); return; }
-    setLoading(true); setError(''); setUnverified(false);
+    if (!form.email || !form.password) {
+      setError('Enter both email and password');
+      return;
+    }
+    setLoading(true);
+    setError('');
+    setUnverified(false);
     try {
       const user = await login(form.email, form.password);
       const roleHome = { buyer: '/', seller: '/seller/products', admin: '/admin/dashboard' };
       navigate(from || roleHome[user.role] || '/', { replace: true });
     } catch (err) {
-      const msg = err.response?.data?.message || 'Invalid email or password.';
-      if (msg.toLowerCase().includes('not verified') || msg.toLowerCase().includes('verify your email')) {
+      const msg = err.response?.data?.message || 'Invalid email or password';
+      if (
+        msg.toLowerCase().includes('not verified') ||
+        msg.toLowerCase().includes('verify your email')
+      ) {
         setUnverified(true);
       }
       setError(msg);
-    } finally { setLoading(false); }
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
-    <div className="min-h-screen bg-surface-0 flex items-center justify-center px-4 relative overflow-hidden">
-      {/* Background glows */}
-      <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-violet-600/10 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute bottom-1/4 right-1/4 w-64 h-64 bg-emerald-500/8 rounded-full blur-3xl pointer-events-none" />
-
-      <motion.div
-        initial={{ opacity: 0, y: 24 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4, ease: 'easeOut' }}
-        className="w-full max-w-md relative z-10"
-      >
-        {/* Logo */}
-        <div className="text-center mb-8">
-          <Link to="/" className="inline-flex items-center gap-3 mb-6 group">
-            <LogoIcon size="lg" />
-            <div className="flex flex-col items-start leading-none">
-              <span className="font-extrabold text-2xl tracking-tight text-white">TrustTrade</span>
-              <span className="text-[10px] font-bold tracking-[0.25em] uppercase text-amber-400/80">Bangladesh</span>
-            </div>
+    <div className="min-h-screen bg-canvas-light dark:bg-canvas flex items-center justify-center px-4 py-12">
+      <div className="w-full max-w-md space-y-6">
+        <div className="space-y-2">
+          <Link to="/" className="inline-flex items-center gap-2 mb-3">
+            <LogoIcon size="md" />
+            <span className="font-semibold text-[16px] tracking-tight text-ink-primary-light dark:text-ink-primary">
+              TrustTrade BD
+            </span>
           </Link>
-          <h1 className="text-2xl font-bold text-white">Welcome back</h1>
-          <p className="text-zinc-500 mt-1 text-sm">Sign in to continue trading safely</p>
+          <h1 className="text-[32px]/[1.2] font-semibold tracking-[-0.01em] text-ink-primary-light dark:text-ink-primary">
+            Sign in
+          </h1>
+          <p className="text-[15px]/[1.6] text-ink-secondary-light dark:text-ink-secondary">
+            Access your marketplace wallet and escrow orders
+          </p>
         </div>
 
-        {/* Card */}
-        <div className="card-glass rounded-2xl p-8">
+        <div className="bg-surface-light dark:bg-surface border border-border-light dark:border-border rounded-md p-6">
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-sm font-medium text-zinc-300 mb-1.5">Email address</label>
-              <input type="email" className="input" placeholder="you@example.com"
-                value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))}
-                autoComplete="email" autoFocus />
+              <label
+                htmlFor="login-email"
+                className="block text-[13px]/[1.5] font-medium text-ink-secondary-light dark:text-ink-secondary mb-1.5"
+              >
+                Email address
+              </label>
+              <input
+                id="login-email"
+                type="email"
+                placeholder="you@example.com"
+                value={form.email}
+                onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
+                autoComplete="email"
+                autoFocus
+                className="w-full rounded-sm px-3.5 py-2.5 text-[15px] bg-surface-light dark:bg-surface-raised border border-border-light dark:border-border text-ink-primary-light dark:text-ink-primary placeholder:text-ink-tertiary-light dark:placeholder:text-ink-tertiary focus:outline-none focus:border-brand-400"
+              />
             </div>
+
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-sm font-medium text-zinc-300">Password</label>
-                <Link to="/forgot-password" className="text-xs text-violet-400 hover:text-violet-300 transition-colors">Forgot password?</Link>
+                <label
+                  htmlFor="login-password"
+                  className="text-[13px]/[1.5] font-medium text-ink-secondary-light dark:text-ink-secondary"
+                >
+                  Password
+                </label>
+                <Link
+                  to="/forgot-password"
+                  className="text-[13px] font-medium text-brand-light-500 dark:text-brand-400 hover:underline"
+                >
+                  Forgot password
+                </Link>
               </div>
-              <input type="password" className="input" placeholder="••••••••"
-                value={form.password} onChange={e => setForm(f => ({ ...f, password: e.target.value }))}
-                autoComplete="current-password" />
+              <input
+                id="login-password"
+                type="password"
+                placeholder="Enter password"
+                value={form.password}
+                onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
+                autoComplete="current-password"
+                className="w-full rounded-sm px-3.5 py-2.5 text-[15px] bg-surface-light dark:bg-surface-raised border border-border-light dark:border-border text-ink-primary-light dark:text-ink-primary placeholder:text-ink-tertiary-light dark:placeholder:text-ink-tertiary focus:outline-none focus:border-brand-400"
+              />
             </div>
 
             {error && (
-              <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }}
-                className={`border rounded-xl px-4 py-3 text-sm ${
+              <div
+                role="alert"
+                className={`border rounded-sm px-3.5 py-2.5 text-[13px] ${
                   unverified
-                    ? 'bg-amber-500/10 border-amber-500/25 text-amber-400'
-                    : 'bg-rose-500/10 border-rose-500/20 text-rose-400'
-                }`}>
+                    ? 'border-seal-light dark:border-seal text-ink-primary-light dark:text-ink-primary'
+                    : 'border-status-hold-light dark:border-status-hold text-status-hold-light dark:text-[#D17B84]'
+                }`}
+              >
                 {unverified ? (
-                  <span>
-                    <Mail className="inline w-5 h-5 mr-1 align-text-bottom" /> Your email isn't verified yet.{' '}
-                    <Link to="/register" className="underline underline-offset-2 font-medium hover:text-amber-300 transition-colors">
-                      Complete verification
-                    </Link>
+                  <span className="flex items-start gap-2">
+                    <Mail aria-hidden="true" className="w-4 h-4 shrink-0 mt-0.5 text-seal-light dark:text-seal" strokeWidth={1.5} />
+                    <span>
+                      Your email is not verified yet.{' '}
+                      <Link
+                        to="/register"
+                        className="underline underline-offset-2 font-medium text-brand-light-500 dark:text-brand-400"
+                      >
+                        Complete verification
+                      </Link>
+                    </span>
                   </span>
-                ) : error}
-              </motion.div>
+                ) : (
+                  error
+                )}
+              </div>
             )}
 
-            <button type="submit" disabled={loading} className="btn-primary w-full py-3 mt-2">
-              {loading ? (
-                <span className="flex items-center gap-2">
-                  <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                  </svg>
-                  Signing in…
-                </span>
-              ) : 'Sign in'}
-            </button>
+            <Button type="submit" variant="primary" loading={loading} className="w-full py-2.5">
+              {loading ? 'Signing in' : 'Sign in'}
+            </Button>
           </form>
 
-          <p className="mt-6 text-center text-sm text-zinc-500">
-            Don't have an account?{' '}
-            <Link to="/register" className="text-violet-400 font-medium hover:text-violet-300 transition-colors">
-              Create one free
+          <p className="mt-5 pt-5 border-t border-border-hairline-light dark:border-border-hairline text-center text-[13px] text-ink-secondary-light dark:text-ink-secondary">
+            New to TrustTrade BD?{' '}
+            <Link
+              to="/register"
+              className="text-brand-light-500 dark:text-brand-400 font-medium hover:underline"
+            >
+              Create account
             </Link>
           </p>
         </div>
-      </motion.div>
+      </div>
     </div>
   );
 };

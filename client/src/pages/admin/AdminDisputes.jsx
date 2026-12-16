@@ -1,341 +1,587 @@
-import { PartyPopper, Video, FileText } from 'lucide-react';
-import { useState, useEffect, useCallback } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { ExternalLink, FileText, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 import { adminApi } from '../../api/adminApi';
+import { useFeedback } from '../../context/FeedbackContext';
+import Badge, { EscrowStatusBadge } from '../../components/ui/Badge';
+import Button from '../../components/ui/Button';
 
-const statusStyles = {
-  Pending:     'bg-amber-400/10 text-amber-400 border-amber-400/20',
-  Buyer_Won:   'bg-emerald-400/10 text-emerald-400 border-emerald-400/20',
-  Seller_Won:  'bg-blue-400/10 text-blue-400 border-blue-400/20',
-  Closed:      'bg-zinc-400/10 text-zinc-400 border-zinc-400/20',
+const DISPUTE_STATUS_META = {
+  Pending: { label: 'Pending review', variant: 'seal' },
+  Buyer_Won: { label: 'Buyer favored', variant: 'released' },
+  Seller_Won: { label: 'Seller favored', variant: 'shipped' },
+  Closed: { label: 'Closed', variant: 'neutral' },
+};
+
+const FILTER_TABS = [
+  { value: 'ALL', label: 'All cases' },
+  { value: 'Pending', label: 'Pending' },
+  { value: 'Buyer_Won', label: 'Buyer favored' },
+  { value: 'Seller_Won', label: 'Seller favored' },
+];
+
+const formatDate = (iso, withTime = false) => {
+  if (!iso) return '—';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return '—';
+  return dt.toLocaleString('en-BD', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    ...(withTime ? { hour: '2-digit', minute: '2-digit', hour12: false } : {}),
+  });
 };
 
 const AdminDisputes = () => {
+  const { toast, confirm } = useFeedback();
   const [disputes, setDisputes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [selected, setSelected] = useState(null); // For detail modal
-  const [resolving, setResolving] = useState(false);
-  const [resolveForm, setResolveForm] = useState({ adminNotes: '', deliveryFeePenalty: 100 });
-  const [successMsg, setSuccessMsg] = useState('');
+  const [tab, setTab] = useState('ALL');
+  const [search, setSearch] = useState('');
+  const [selectedId, setSelectedId] = useState(null);
+  const [forms, setForms] = useState({});
+  const [resolvingId, setResolvingId] = useState(null);
+  const detailRef = useRef(null);
 
   const fetchDisputes = useCallback(async () => {
+    setLoading(true);
+    setError('');
     try {
       const { data } = await adminApi.getDisputes();
-      setDisputes(data.data || []);
+      const list = data.data || [];
+      setDisputes(list);
+      setSelectedId((prev) => {
+        if (prev && list.some((d) => d._id === prev)) return prev;
+        const firstPending = list.find((d) => d.status === 'Pending');
+        return (firstPending || list[0])?._id || null;
+      });
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to load disputes.');
+      setError(err.response?.data?.message || 'Failed to load disputes');
     } finally {
       setLoading(false);
     }
   }, []);
 
-  useEffect(() => { fetchDisputes(); }, [fetchDisputes]);
+  useEffect(() => {
+    fetchDisputes();
+  }, [fetchDisputes]);
 
-  const handleResolveBuyerFavor = async () => {
-    if (!selected) return;
-    setResolving(true); setError(''); setSuccessMsg('');
-    try {
-      await adminApi.resolveDisputeBuyerFavor(selected._id, resolveForm);
-      setSuccessMsg('Dispute resolved in buyer\'s favor. Refund issued & seller penalized.');
-      setSelected(null);
-      setResolveForm({ adminNotes: '', deliveryFeePenalty: 100 });
-      await fetchDisputes();
-    } catch (err) {
-      setError(err.response?.data?.message || 'Failed to resolve dispute.');
-    } finally { setResolving(false); }
+  const counts = useMemo(() => {
+    const c = { ALL: disputes.length, Pending: 0, Buyer_Won: 0, Seller_Won: 0 };
+    disputes.forEach((d) => {
+      if (c[d.status] !== undefined) c[d.status] += 1;
+    });
+    return c;
+  }, [disputes]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return disputes.filter((d) => {
+      if (tab !== 'ALL' && d.status !== tab) return false;
+      if (!q) return true;
+      const disputeCode = d._id.slice(-8).toLowerCase();
+      const orderCode = d.order?._id?.slice(-8).toLowerCase() || '';
+      const buyerName = (d.buyer?.name || '').toLowerCase();
+      const sellerName = (d.seller?.sellerProfile?.shopName || d.seller?.name || '').toLowerCase();
+      return (
+        disputeCode.includes(q) ||
+        orderCode.includes(q) ||
+        buyerName.includes(q) ||
+        sellerName.includes(q)
+      );
+    });
+  }, [disputes, tab, search]);
+
+  const selectedDispute =
+    filtered.find((d) => d._id === selectedId) || filtered[0] || null;
+
+  const getFormState = (disputeId) =>
+    forms[disputeId] || { adminNotes: '', deliveryFeePenalty: 100 };
+
+  const updateFormState = (disputeId, patch) => {
+    setForms((prev) => ({
+      ...prev,
+      [disputeId]: { ...getFormState(disputeId), ...patch },
+    }));
   };
 
-  const handleResolveSellerFavor = async () => {
-    if (!selected) return;
-    setResolving(true); setError(''); setSuccessMsg('');
-    try {
-      await adminApi.resolveDisputeSellerFavor(selected._id, { adminNotes: resolveForm.adminNotes });
-      setSuccessMsg('Dispute rejected. Funds released to seller.');
-      setSelected(null);
-      setResolveForm({ adminNotes: '', deliveryFeePenalty: 100 });
-      await fetchDisputes();
-    } catch (err) {
-      setError(err.response?.data?.message || 'Failed to resolve dispute.');
-    } finally { setResolving(false); }
+  const handleSelectCase = (id) => {
+    setSelectedId(id);
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      requestAnimationFrame(() => {
+        detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
+    }
   };
 
-  if (loading) return (
-    <div className="max-w-6xl mx-auto px-4 py-12 animate-pulse space-y-4">
-      <div className="h-8 bg-surface-2 rounded-xl w-1/3" />
-      <div className="h-48 bg-surface-2 rounded-2xl" />
-    </div>
-  );
+  const handleResolveBuyerFavor = async (dispute) => {
+    const formState = getFormState(dispute._id);
+    if (!formState.adminNotes.trim()) {
+      toast.error('Enter admin ruling notes before resolving');
+      return;
+    }
+    const penalty = Math.max(0, Number(formState.deliveryFeePenalty) || 0);
+    const total = dispute.order?.totalAmount;
+    const ok = await confirm({
+      title: "Rule in buyer's favor",
+      message: `${
+        total !== undefined ? `৳${total.toLocaleString('en-BD')}` : 'Escrow funds'
+      } will be refunded to the buyer and ৳${penalty.toLocaleString('en-BD')} deducted from the seller as delivery penalty.`,
+      confirmLabel: 'Issue buyer refund',
+      danger: true,
+    });
+    if (!ok) return;
+
+    setResolvingId(dispute._id);
+    try {
+      await adminApi.resolveDisputeBuyerFavor(dispute._id, {
+        adminNotes: formState.adminNotes.trim(),
+        deliveryFeePenalty: penalty,
+      });
+      toast.success("Resolved in buyer's favor — refund issued and penalty recorded");
+      await fetchDisputes();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to resolve dispute');
+    } finally {
+      setResolvingId(null);
+    }
+  };
+
+  const handleResolveSellerFavor = async (dispute) => {
+    const formState = getFormState(dispute._id);
+    if (!formState.adminNotes.trim()) {
+      toast.error('Enter admin ruling notes before resolving');
+      return;
+    }
+    const total = dispute.order?.totalAmount;
+    const ok = await confirm({
+      title: "Rule in seller's favor",
+      message: `${
+        total !== undefined ? `৳${total.toLocaleString('en-BD')}` : 'Escrow funds'
+      } will be released to the seller's wallet (minus platform fee).`,
+      confirmLabel: 'Release funds to seller',
+    });
+    if (!ok) return;
+
+    setResolvingId(dispute._id);
+    try {
+      await adminApi.resolveDisputeSellerFavor(dispute._id, {
+        adminNotes: formState.adminNotes.trim(),
+      });
+      toast.success("Resolved in seller's favor — escrow funds released");
+      await fetchDisputes();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to resolve dispute');
+    } finally {
+      setResolvingId(null);
+    }
+  };
 
   return (
-    <div className="max-w-6xl mx-auto px-4 py-6 sm:py-8 space-y-6">
+    <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-6">
       {/* Header */}
-      <div>
-        <p className="section-label mb-1">Admin</p>
-        <h1 className="text-2xl font-bold text-zinc-100">Dispute Management</h1>
-        <p className="text-sm text-zinc-600 mt-0.5">
-          Review and resolve buyer–seller disputes with evidence
-        </p>
-      </div>
-
-      {/* Feedback */}
-      <AnimatePresence>
-        {successMsg && (
-          <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-            className="flex items-center gap-3 bg-emerald-400/10 border border-emerald-400/20 text-emerald-400 rounded-xl px-4 py-3 text-sm font-medium">
-            <svg className="w-5 h-5 shrink-0" fill="currentColor" viewBox="0 0 20 20">
-              <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-            </svg>
-            {successMsg}
-          </motion.div>
-        )}
-        {error && (
-          <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-            className="bg-rose-500/10 border border-rose-500/20 text-rose-400 rounded-xl px-4 py-3 text-sm">
-            {error}
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Disputes — card list on mobile, table on md+ */}
-      <div className="card rounded-2xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-white/5 flex items-center justify-between">
-          <p className="font-semibold text-zinc-200">All Disputes ({disputes.length})</p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h1 className="text-[32px]/[1.2] font-semibold tracking-[-0.01em] text-ink-primary-light dark:text-ink-primary">
+              Disputes
+            </h1>
+            {counts.Pending > 0 && <Badge variant="seal">{counts.Pending} pending</Badge>}
+          </div>
+          <p className="text-[14px] text-ink-secondary-light dark:text-ink-secondary">
+            Review unboxing video evidence and issue binding escrow rulings
+          </p>
         </div>
 
-        {disputes.length === 0 ? (
-          <div className="px-5 py-12 text-center text-zinc-600">
-            <p className="text-lg"><PartyPopper className="inline w-5 h-5 mr-1 align-text-bottom" /> No disputes found</p>
-            <p className="text-sm mt-1">All transactions are clean.</p>
-          </div>
-        ) : (
-          <>
-            {/* ── Mobile card list (< md) ───────────────────────────── */}
-            <div className="md:hidden divide-y divide-white/5">
-              {disputes.map((d) => (
-                <div key={d._id} className="p-4 space-y-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="space-y-0.5">
-                      <p className="font-mono text-xs text-zinc-400">Dispute #{d._id.slice(-6).toUpperCase()}</p>
-                      <p className="font-mono text-xs text-violet-400">Order #{d.order?._id?.slice(-6).toUpperCase() || '—'}</p>
-                    </div>
-                    <span className={`shrink-0 inline-block px-2.5 py-1 text-xs font-semibold rounded-lg border ${statusStyles[d.status] || statusStyles.Closed}`}>
-                      {d.status.replace('_', ' ')}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 text-sm">
-                    <div className="bg-surface-2/50 rounded-xl px-3 py-2">
-                      <p className="text-[10px] text-zinc-600 uppercase tracking-wider mb-0.5">Buyer</p>
-                      <p className="text-zinc-300 text-xs font-medium truncate">{d.buyer?.name || '—'}</p>
-                    </div>
-                    <div className="bg-surface-2/50 rounded-xl px-3 py-2">
-                      <p className="text-[10px] text-zinc-600 uppercase tracking-wider mb-0.5">Seller</p>
-                      <p className="text-zinc-300 text-xs font-medium truncate">{d.seller?.name || '—'}</p>
-                    </div>
-                  </div>
-                  {d.reason && (
-                    <p className="text-xs text-zinc-500 line-clamp-2">{d.reason}</p>
-                  )}
-                  <button
-                    onClick={() => setSelected(d)}
-                    className="w-full text-center text-xs font-semibold text-violet-400 bg-violet-500/10 border border-violet-500/20 hover:bg-violet-500/20 transition rounded-xl py-2"
-                  >
-                    View Details
-                  </button>
-                </div>
-              ))}
-            </div>
-
-            {/* ── Desktop table (md+) ──────────────────────────────── */}
-            <div className="hidden md:block overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-left text-zinc-600 text-xs uppercase tracking-wider">
-                    <th className="px-5 py-3">Dispute ID</th>
-                    <th className="px-5 py-3">Order</th>
-                    <th className="px-5 py-3">Buyer</th>
-                    <th className="px-5 py-3">Seller</th>
-                    <th className="px-5 py-3">Status</th>
-                    <th className="px-5 py-3">Reason</th>
-                    <th className="px-5 py-3">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/5">
-                  {disputes.map((d) => (
-                    <tr key={d._id} className="hover:bg-white/[0.02] transition">
-                      <td className="px-5 py-3 font-mono text-xs text-zinc-400">
-                        #{d._id.slice(-6).toUpperCase()}
-                      </td>
-                      <td className="px-5 py-3 font-mono text-xs text-violet-400">
-                        #{d.order?._id?.slice(-6).toUpperCase() || '—'}
-                      </td>
-                      <td className="px-5 py-3 text-zinc-300">
-                        {d.buyer?.name || '—'}
-                      </td>
-                      <td className="px-5 py-3 text-zinc-300">
-                        {d.seller?.name || '—'}
-                      </td>
-                      <td className="px-5 py-3">
-                        <span className={`inline-block px-2.5 py-1 text-xs font-semibold rounded-lg border ${statusStyles[d.status] || statusStyles.Closed}`}>
-                          {d.status.replace('_', ' ')}
-                        </span>
-                      </td>
-                      <td className="px-5 py-3 text-zinc-500 max-w-[200px] truncate">
-                        {d.reason}
-                      </td>
-                      <td className="px-5 py-3">
-                        <button
-                          onClick={() => setSelected(d)}
-                          className="text-xs font-semibold text-violet-400 hover:text-violet-300 transition"
-                        >
-                          View Details
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
-        )}
+        <Button variant="secondary" size="sm" onClick={fetchDisputes} loading={loading}>
+          {!loading && <RefreshCw aria-hidden="true" className="w-4 h-4" strokeWidth={1.5} />}
+          <span>Refresh</span>
+        </Button>
       </div>
 
-      {/* ── Detail / Resolve Modal ─────────────────────────────── */}
-      <AnimatePresence>
-        {selected && (
-          <motion.div
-            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-            onClick={() => setSelected(null)}
-          >
-            <motion.div
-              initial={{ scale: 0.95, y: 8 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.95 }}
-              onClick={(e) => e.stopPropagation()}
-              className="card-glass rounded-2xl shadow-2xl p-6 w-full max-w-lg space-y-5 max-h-[90vh] overflow-y-auto"
-            >
-              <div className="flex items-start justify-between">
-                <div>
-                  <h3 className="text-lg font-bold text-zinc-100">Dispute Details</h3>
-                  <p className="text-xs text-zinc-600 mt-0.5">
-                    #{selected._id.slice(-8).toUpperCase()} · {new Date(selected.createdAt).toLocaleDateString()}
-                  </p>
-                </div>
-                <span className={`px-2.5 py-1 text-xs font-semibold rounded-lg border ${statusStyles[selected.status]}`}>
-                  {selected.status.replace('_', ' ')}
+      {/* Filter tabs + search bar */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-border-hairline-light dark:border-border-hairline">
+        <div
+          role="tablist"
+          aria-label="Filter disputes by status"
+          className="flex items-center gap-6 overflow-x-auto"
+        >
+          {FILTER_TABS.map((t) => {
+            const active = tab === t.value;
+            return (
+              <button
+                key={t.value}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setTab(t.value)}
+                className={`relative shrink-0 py-3 text-[14px] font-medium transition-colors duration-150 ${
+                  active
+                    ? 'text-ink-primary-light dark:text-ink-primary'
+                    : 'text-ink-secondary-light dark:text-ink-secondary hover:text-ink-primary-light dark:hover:text-ink-primary'
+                }`}
+              >
+                <span>
+                  {t.label}{' '}
+                  <span className="font-mono tabular-nums text-[12px] text-ink-tertiary-light dark:text-ink-tertiary">
+                    ({counts[t.value] ?? 0})
+                  </span>
                 </span>
-              </div>
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute bottom-0 left-0 right-0 h-[2px] bg-brand-light-500 dark:bg-brand-500"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
 
-              {/* Info Grid */}
-              <div className="grid grid-cols-2 gap-3 text-sm">
-                <div className="bg-surface-2/50 rounded-xl p-3">
-                  <p className="text-xs text-zinc-600 mb-1">Buyer</p>
-                  <p className="font-medium text-zinc-200">{selected.buyer?.name || '—'}</p>
-                  <p className="text-xs text-zinc-500">{selected.buyer?.email}</p>
-                </div>
-                <div className="bg-surface-2/50 rounded-xl p-3">
-                  <p className="text-xs text-zinc-600 mb-1">Seller</p>
-                  <p className="font-medium text-zinc-200">{selected.seller?.name || '—'}</p>
-                  <p className="text-xs text-zinc-500">{selected.seller?.email}</p>
-                </div>
-              </div>
+        <div className="relative w-full md:w-64 pb-2 md:pb-1">
+          <Search
+            aria-hidden="true"
+            strokeWidth={1.5}
+            className="w-4 h-4 text-ink-tertiary-light dark:text-ink-tertiary absolute left-3 top-2.5 pointer-events-none"
+          />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search ID, buyer, seller"
+            aria-label="Search disputes"
+            className="w-full h-9 rounded-sm pl-9 pr-3 text-[13px] bg-surface-light dark:bg-surface-raised border border-border-light dark:border-border text-ink-primary-light dark:text-ink-primary placeholder:text-ink-tertiary-light dark:placeholder:text-ink-tertiary focus:outline-none focus:border-brand-400"
+          />
+        </div>
+      </div>
 
-              {/* Reason */}
-              <div className="bg-surface-2/50 rounded-xl p-3">
-                <p className="text-xs text-zinc-600 mb-1">Reason</p>
-                <p className="text-sm text-zinc-300">{selected.reason}</p>
-              </div>
+      {error && (
+        <div
+          role="alert"
+          className="border border-status-hold-light dark:border-status-hold rounded-md px-4 py-3 text-[13px] text-status-hold-light dark:text-[#D17B84] bg-surface-light dark:bg-surface"
+        >
+          {error}
+        </div>
+      )}
 
-              {/* Evidence — inline video player + fallback link */}
-              {(selected.unboxingVideoUrl || selected.adminReportPdfUrl) && (
-                <div className="space-y-3">
-                  <p className="text-xs text-zinc-500 uppercase tracking-wider">Evidence</p>
-                  {selected.unboxingVideoUrl && (
-                    <div className="space-y-2">
-                      <p className="text-xs text-zinc-600"><Video className="inline w-5 h-5 mr-1 align-text-bottom" /> Unboxing Video</p>
-                      <video
-                        src={selected.unboxingVideoUrl}
-                        controls
-                        className="w-full rounded-xl border border-white/10 bg-black max-h-64 object-contain"
-                      />
-                      <a href={selected.unboxingVideoUrl} target="_blank" rel="noopener noreferrer"
-                        className="inline-block text-xs text-violet-400 hover:underline">
-                        Open in new tab ↗
-                      </a>
+      {loading ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-5 h-80 rounded-md bg-surface-light dark:bg-surface border border-border-hairline-light dark:border-border-hairline" />
+          <div className="lg:col-span-7 h-96 rounded-md bg-surface-light dark:bg-surface border border-border-hairline-light dark:border-border-hairline" />
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="py-16 text-center border border-border-hairline-light dark:border-border-hairline rounded-md bg-surface-light dark:bg-surface space-y-3">
+          <div className="w-10 h-10 rounded-md border border-border-light dark:border-border mx-auto flex items-center justify-center">
+            <ShieldCheck
+              aria-hidden="true"
+              strokeWidth={1.5}
+              className="w-5 h-5 text-brand-light-500 dark:text-brand-400"
+            />
+          </div>
+          <div>
+            <p className="text-[15px] font-medium text-ink-primary-light dark:text-ink-primary">
+              {disputes.length === 0 ? 'No active or historical disputes' : 'No disputes match this filter'}
+            </p>
+            <p className="text-[13px] text-ink-secondary-light dark:text-ink-secondary mt-1">
+              {disputes.length === 0
+                ? 'Buyer dispute filings will appear here with unboxing video evidence'
+                : 'Switch filter tabs or clear your search query'}
+            </p>
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left Pane: Clean Case Queue */}
+          <div className="lg:col-span-5 bg-surface-light dark:bg-surface border border-border-hairline-light dark:border-border-hairline rounded-md overflow-hidden">
+            <div className="px-4 py-3 border-b border-border-hairline-light dark:border-border-hairline flex items-center justify-between">
+              <span className="text-[13px] font-semibold text-ink-primary-light dark:text-ink-primary">
+                Case queue
+              </span>
+              <span className="font-mono tabular-nums text-[12px] text-ink-tertiary-light dark:text-ink-tertiary">
+                {filtered.length}
+              </span>
+            </div>
+
+            <div className="divide-y divide-border-hairline-light dark:divide-border-hairline max-h-[620px] overflow-y-auto">
+              {filtered.map((d) => {
+                const meta = DISPUTE_STATUS_META[d.status] || DISPUTE_STATUS_META.Closed;
+                const isSelected = selectedDispute?._id === d._id;
+                const sellerLabel = d.seller?.sellerProfile?.shopName || d.seller?.name || 'Seller';
+
+                return (
+                  <button
+                    key={d._id}
+                    type="button"
+                    onClick={() => handleSelectCase(d._id)}
+                    className={`w-full text-left px-4 py-3.5 border-l-[3px] transition-colors duration-150 ${
+                      isSelected
+                        ? 'border-l-brand-light-500 dark:border-l-brand-500 bg-canvas-light/80 dark:bg-surface-raised'
+                        : 'border-l-transparent hover:bg-canvas-light/40 dark:hover:bg-surface-raised/50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-mono tabular-nums text-[13px] font-semibold text-ink-primary-light dark:text-ink-primary">
+                          #{d._id.slice(-8).toUpperCase()}
+                        </span>
+                        <span className="font-mono tabular-nums text-[12px] text-ink-tertiary-light dark:text-ink-tertiary">
+                          Order #{d.order?._id?.slice(-6).toUpperCase() || '—'}
+                        </span>
+                      </div>
+                      {d.order?.totalAmount !== undefined && (
+                        <span className="font-mono tabular-nums text-[13px] font-medium text-ink-primary-light dark:text-ink-primary shrink-0">
+                          ৳{Number(d.order.totalAmount).toLocaleString('en-BD')}
+                        </span>
+                      )}
+                    </div>
+
+                    <p className="text-[13px] text-ink-secondary-light dark:text-ink-secondary truncate mt-1">
+                      {d.buyer?.name || 'Buyer'} → {sellerLabel}
+                    </p>
+
+                    <p className="text-[12px] text-ink-tertiary-light dark:text-ink-tertiary truncate mt-0.5">
+                      {d.reason}
+                    </p>
+
+                    <div className="flex items-center justify-between gap-2 mt-2">
+                      <Badge variant={meta.variant}>{meta.label}</Badge>
+                      <span className="font-mono tabular-nums text-[11px] text-ink-tertiary-light dark:text-ink-tertiary">
+                        {formatDate(d.createdAt)}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Right Pane: Focused Case Adjudication Workbench */}
+          {selectedDispute && (() => {
+            const d = selectedDispute;
+            const meta = DISPUTE_STATUS_META[d.status] || DISPUTE_STATUS_META.Closed;
+            const formState = getFormState(d._id);
+            const isPending = d.status === 'Pending';
+            const isBusy = resolvingId === d._id;
+            const totalAmount = d.order?.totalAmount;
+            const penalty = Math.max(0, Number(formState.deliveryFeePenalty) || 0);
+
+            return (
+              <article
+                ref={detailRef}
+                className="lg:col-span-7 bg-surface-light dark:bg-surface border border-border-light dark:border-border rounded-md p-5 sm:p-6 space-y-5"
+              >
+                {/* Header */}
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-4 border-b border-border-hairline-light dark:border-border-hairline">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <h2 className="font-mono tabular-nums text-[18px] font-semibold text-ink-primary-light dark:text-ink-primary">
+                        Dispute #{d._id.slice(-8).toUpperCase()}
+                      </h2>
+                      <Badge variant={meta.variant}>{meta.label}</Badge>
+                      {d.order?.escrowStatus && <EscrowStatusBadge status={d.order.escrowStatus} />}
+                    </div>
+                    <p className="font-mono tabular-nums text-[12px] text-ink-tertiary-light dark:text-ink-tertiary">
+                      Order #{d.order?._id?.slice(-8).toUpperCase() || '—'} · Filed {formatDate(d.createdAt, true)}
+                    </p>
+                  </div>
+
+                  {totalAmount !== undefined && (
+                    <div className="text-left sm:text-right shrink-0">
+                      <p className="text-[12px] text-ink-tertiary-light dark:text-ink-tertiary">Escrow value</p>
+                      <p className="font-mono tabular-nums text-[18px] font-semibold text-brand-light-500 dark:text-brand-400">
+                        ৳{Number(totalAmount).toLocaleString('en-BD')}
+                      </p>
                     </div>
                   )}
-                  {selected.adminReportPdfUrl && (
-                    <a href={selected.adminReportPdfUrl} target="_blank" rel="noopener noreferrer"
-                      className="flex items-center gap-2 bg-amber-500/10 border border-amber-500/20 text-amber-400 
-                                 px-3 py-2 rounded-xl text-xs font-medium hover:bg-amber-500/20 transition">
-                      <FileText className="inline w-5 h-5 mr-1 align-text-bottom" /> Admin Report PDF
-                    </a>
-                  )}
                 </div>
-              )}
 
-              {/* Resolve Form — only for Pending disputes */}
-              {selected.status === 'Pending' && (
-                <div className="space-y-3 pt-3 border-t border-white/5">
-                  <p className="text-sm font-semibold text-zinc-200">Resolve Dispute</p>
-                  <div>
-                    <label className="text-xs text-zinc-600 block mb-1">Admin Notes</label>
-                    <textarea
-                      value={resolveForm.adminNotes}
-                      onChange={(e) => setResolveForm(prev => ({ ...prev, adminNotes: e.target.value }))}
-                      placeholder="Describe the evidence and your ruling..."
-                      rows={3}
-                      className="w-full bg-surface-3/50 border border-white/5 rounded-xl px-3.5 py-2.5 text-sm 
-                                 text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-violet-500/40 transition resize-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs text-zinc-600 block mb-1">Delivery Fee Penalty (BDT)</label>
-                    <input
-                      type="number"
-                      value={resolveForm.deliveryFeePenalty}
-                      onChange={(e) => setResolveForm(prev => ({ ...prev, deliveryFeePenalty: Number(e.target.value) }))}
-                      className="w-full bg-surface-3/50 border border-white/5 rounded-xl px-3.5 py-2.5 text-sm 
-                                 text-zinc-200 focus:outline-none focus:border-violet-500/40 transition"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-3 pt-2">
-                    <button
-                      onClick={handleResolveBuyerFavor}
-                      disabled={resolving || !resolveForm.adminNotes.trim()}
-                      className="w-full text-sm py-2.5 font-semibold rounded-xl transition disabled:opacity-60
-                                 bg-rose-500/20 border border-rose-500/30 text-rose-400 hover:bg-rose-500/30">
-                      {resolving ? 'Processing…' : ' Rule in Buyer\'s Favor (Refund + Penalize Seller)'}
-                    </button>
-                    <button
-                      onClick={handleResolveSellerFavor}
-                      disabled={resolving || !resolveForm.adminNotes.trim()}
-                      className="w-full text-sm py-2.5 font-semibold rounded-xl transition disabled:opacity-60
-                                 bg-emerald-500/20 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/30">
-                      {resolving ? 'Processing…' : ' Rule in Seller\'s Favor (Release Funds)'}
-                    </button>
-                    <button onClick={() => setSelected(null)} className="w-full btn-secondary text-sm py-2">
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Already resolved info */}
-              {selected.status !== 'Pending' && selected.adminNotes && (
-                <div className="bg-surface-2/50 rounded-xl p-3">
-                  <p className="text-xs text-zinc-600 mb-1">Admin Notes</p>
-                  <p className="text-sm text-zinc-300">{selected.adminNotes}</p>
-                  {selected.resolvedAt && (
-                    <p className="text-xs text-zinc-600 mt-2">
-                      Resolved on {new Date(selected.resolvedAt).toLocaleString()}
+                {/* Buyer & Seller strip */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="bg-canvas-light dark:bg-surface-raised border border-border-hairline-light dark:border-border-hairline rounded-sm p-3.5">
+                    <p className="text-[12px] font-medium text-ink-tertiary-light dark:text-ink-tertiary">Buyer</p>
+                    <p className="text-[14px] font-semibold text-ink-primary-light dark:text-ink-primary mt-0.5 truncate">
+                      {d.buyer?.name || '—'}
                     </p>
-                  )}
+                    <p className="text-[12px] text-ink-secondary-light dark:text-ink-secondary truncate">
+                      {d.buyer?.email || '—'}
+                    </p>
+                  </div>
+
+                  <div className="bg-canvas-light dark:bg-surface-raised border border-border-hairline-light dark:border-border-hairline rounded-sm p-3.5">
+                    <p className="text-[12px] font-medium text-ink-tertiary-light dark:text-ink-tertiary">Seller</p>
+                    <p className="text-[14px] font-semibold text-ink-primary-light dark:text-ink-primary mt-0.5 truncate">
+                      {d.seller?.sellerProfile?.shopName || d.seller?.name || '—'}
+                    </p>
+                    <p className="text-[12px] text-ink-secondary-light dark:text-ink-secondary truncate">
+                      {d.seller?.email || '—'}
+                    </p>
+                  </div>
                 </div>
-              )}
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+
+                {/* Claim reason */}
+                <div className="space-y-1.5">
+                  <p className="text-[13px] font-medium text-ink-secondary-light dark:text-ink-secondary">
+                    Buyer claim
+                  </p>
+                  <div className="border-l-2 border-status-hold-light dark:border-status-hold bg-canvas-light/70 dark:bg-surface-raised px-4 py-3 rounded-r-sm">
+                    <p className="text-[14px]/[1.6] text-ink-primary-light dark:text-ink-primary whitespace-pre-line">
+                      {d.reason}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Single focused unboxing evidence player & links */}
+                {(d.unboxingVideoUrl || d.adminReportPdfUrl) && (
+                  <div className="space-y-2.5">
+                    <p className="text-[13px] font-medium text-ink-secondary-light dark:text-ink-secondary">
+                      Unboxing evidence
+                    </p>
+                    {d.unboxingVideoUrl && (
+                      <video
+                        key={d._id}
+                        src={d.unboxingVideoUrl}
+                        controls
+                        preload="metadata"
+                        className="w-full rounded-sm border border-border-light dark:border-border bg-canvas max-h-80 object-contain"
+                      />
+                    )}
+                    <div className="flex items-center gap-4 flex-wrap">
+                      {d.unboxingVideoUrl && (
+                        <a
+                          href={d.unboxingVideoUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 text-[13px] font-medium text-brand-light-500 dark:text-brand-400 hover:underline"
+                        >
+                          <ExternalLink aria-hidden="true" className="w-3.5 h-3.5" strokeWidth={1.5} />
+                          <span>Open video in new tab</span>
+                        </a>
+                      )}
+                      {d.adminReportPdfUrl && (
+                        <a
+                          href={d.adminReportPdfUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink-secondary-light dark:text-ink-secondary hover:text-ink-primary-light dark:hover:text-ink-primary hover:underline"
+                        >
+                          <FileText aria-hidden="true" className="w-3.5 h-3.5" strokeWidth={1.5} />
+                          <span>Admin report PDF</span>
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Ruling section */}
+                {isPending ? (
+                  <div className="pt-4 border-t border-border-hairline-light dark:border-border-hairline space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start">
+                      <div className="sm:col-span-8">
+                        <label
+                          htmlFor={`notes-${d._id}`}
+                          className="block text-[13px]/[1.5] font-medium text-ink-secondary-light dark:text-ink-secondary mb-1.5"
+                        >
+                          Admin ruling notes
+                        </label>
+                        <textarea
+                          id={`notes-${d._id}`}
+                          rows={3}
+                          value={formState.adminNotes}
+                          onChange={(e) => updateFormState(d._id, { adminNotes: e.target.value })}
+                          placeholder="Document findings from the unboxing video"
+                          className="w-full rounded-sm px-3.5 py-2.5 text-[14px] bg-surface-light dark:bg-surface-raised border border-border-light dark:border-border text-ink-primary-light dark:text-ink-primary placeholder:text-ink-tertiary-light dark:placeholder:text-ink-tertiary focus:outline-none focus:border-brand-400 resize-none"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-4">
+                        <label
+                          htmlFor={`penalty-${d._id}`}
+                          className="block text-[13px]/[1.5] font-medium text-ink-secondary-light dark:text-ink-secondary mb-1.5"
+                        >
+                          Delivery penalty (BDT)
+                        </label>
+                        <input
+                          id={`penalty-${d._id}`}
+                          type="number"
+                          min="0"
+                          value={formState.deliveryFeePenalty}
+                          onChange={(e) =>
+                            updateFormState(d._id, {
+                              deliveryFeePenalty: Number(e.target.value),
+                            })
+                          }
+                          className="w-full rounded-sm px-3.5 py-2.5 font-mono tabular-nums text-[15px] bg-surface-light dark:bg-surface-raised border border-border-light dark:border-border text-ink-primary-light dark:text-ink-primary focus:outline-none focus:border-brand-400"
+                        />
+                        <p className="mt-1.5 text-[12px] text-ink-tertiary-light dark:text-ink-tertiary">
+                          Deducted from seller if buyer wins
+                        </p>
+                      </div>
+                    </div>
+
+                    {totalAmount !== undefined && (
+                      <div className="bg-canvas-light dark:bg-surface-raised border border-border-hairline-light dark:border-border-hairline rounded-sm px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[12px] text-ink-secondary-light dark:text-ink-secondary">
+                        <span>
+                          Buyer wins: refund{' '}
+                          <strong className="font-mono tabular-nums text-ink-primary-light dark:text-ink-primary">
+                            ৳{Number(totalAmount).toLocaleString('en-BD')}
+                          </strong>{' '}
+                          · seller penalty{' '}
+                          <strong className="font-mono tabular-nums text-ink-primary-light dark:text-ink-primary">
+                            ৳{penalty.toLocaleString('en-BD')}
+                          </strong>
+                        </span>
+                        <span>
+                          Seller wins: release{' '}
+                          <strong className="font-mono tabular-nums text-ink-primary-light dark:text-ink-primary">
+                            ৳{Number(totalAmount).toLocaleString('en-BD')}
+                          </strong>
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2.5">
+                      <Button
+                        variant="secondary"
+                        disabled={isBusy || !formState.adminNotes.trim()}
+                        loading={isBusy}
+                        onClick={() => handleResolveSellerFavor(d)}
+                      >
+                        Rule in seller&apos;s favor
+                      </Button>
+                      <Button
+                        variant="danger"
+                        disabled={isBusy || !formState.adminNotes.trim()}
+                        loading={isBusy}
+                        onClick={() => handleResolveBuyerFavor(d)}
+                      >
+                        Rule in buyer&apos;s favor
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="pt-4 border-t border-border-hairline-light dark:border-border-hairline space-y-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <p className="text-[13px] font-medium text-ink-secondary-light dark:text-ink-secondary">
+                        Resolution summary
+                      </p>
+                      {d.resolvedAt && (
+                        <span className="font-mono tabular-nums text-[12px] text-ink-tertiary-light dark:text-ink-tertiary">
+                          Resolved {formatDate(d.resolvedAt, true)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="bg-canvas-light dark:bg-surface-raised border border-border-hairline-light dark:border-border-hairline rounded-sm px-4 py-3">
+                      <p className="text-[14px]/[1.6] text-ink-primary-light dark:text-ink-primary">
+                        {d.adminNotes || 'No ruling note recorded.'}
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </article>
+            );
+          })()}
+        </div>
+      )}
     </div>
   );
 };

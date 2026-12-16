@@ -1,87 +1,239 @@
-import { Check } from 'lucide-react';
 import { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
+import { X } from 'lucide-react';
 import { adminApi } from '../../api/adminApi';
+import { useFeedback } from '../../context/FeedbackContext';
+import { CourierStatusBadge, EscrowStatusBadge } from '../../components/ui/Badge';
+import Button from '../../components/ui/Button';
 
-const ESCROW_STYLES = {
-  LOCKED:    'badge-amber',
-  SHIPPED:   'badge-violet',
-  DELIVERED: 'badge-violet',
-  RELEASED:  'badge-emerald',
-  ON_HOLD:   'badge-rose',
-  REFUNDED:  'badge-zinc',
+const SIMULATE_STATUS_OPTIONS = [
+  { value: 'Pickup_Requested', label: 'Pickup requested' },
+  { value: 'On_The_Way', label: 'In transit' },
+  { value: 'Delivered', label: 'Delivered (starts 24h buyer inspection)' },
+  { value: 'Partial_Delivery', label: 'Partial delivery' },
+  { value: 'Return_In_Transit', label: 'Returning' },
+  { value: 'Returned', label: 'Returned to seller' },
+];
+
+const ACTION_CONFIG = {
+  hold: {
+    title: 'Place order on hold',
+    btn: 'Hold order',
+    variant: 'danger',
+    required: true,
+  },
+  release: {
+    title: 'Release funds to seller',
+    btn: 'Release funds',
+    variant: 'primary',
+    required: false,
+  },
+  refund: {
+    title: 'Refund order to buyer',
+    btn: 'Issue refund',
+    variant: 'danger',
+    required: true,
+  },
+  simulate_delivery: {
+    title: 'Simulate courier status',
+    btn: 'Update status',
+    variant: 'primary',
+    required: false,
+  },
 };
 
 const ActionModal = ({ order, action, onConfirm, onCancel }) => {
   const [note, setNote] = useState('');
+  const [simStatus, setSimStatus] = useState(
+    order?.courierStatus === 'In Transit' ? 'Delivered' : 'On_The_Way'
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const cfg = ACTION_CONFIG[action];
+  const isSimulate = action === 'simulate_delivery';
 
-  const configs = {
-    hold:    { title: 'Place on Hold',     btn: 'Hold Order',    cls: 'btn-danger',   required: true  },
-    release: { title: 'Release to Seller', btn: 'Release Funds', cls: 'btn-emerald',  required: false },
-    refund:  { title: 'Refund to Buyer',   btn: 'Issue Refund',  cls: 'btn-danger',   required: false },
-    simulate_delivery: { title: 'Simulate Pathao Delivery', btn: 'Trigger Webhook', cls: 'btn-primary', required: false },
-  };
-  const cfg = configs[action];
+  useEffect(() => {
+    const handleKey = (e) => {
+      if (e.key === 'Escape' && !loading) onCancel();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [loading, onCancel]);
 
-  const handle = async () => {
-    if (cfg.required && !note.trim()) { setError('A reason is required.'); return; }
-    setLoading(true); setError('');
-    try { await onConfirm(note.trim()); }
-    catch (err) { setError(err.response?.data?.message || 'Action failed.'); }
-    finally { setLoading(false); }
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (cfg.required && !note.trim()) {
+      setError('Enter an admin note before confirming this action');
+      return;
+    }
+    setLoading(true);
+    setError('');
+    try {
+      await onConfirm(isSimulate ? simStatus : note.trim());
+    } catch (err) {
+      setError(err.response?.data?.message || 'Action failed');
+      setLoading(false);
+    }
   };
 
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
-      onClick={onCancel}>
-      <motion.div initial={{ scale: 0.95, y: 8 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.95 }}
-        onClick={e => e.stopPropagation()}
-        className="card-glass rounded-2xl shadow-2xl p-6 w-full max-w-sm mx-4 space-y-4">
-        <div>
-          <h3 className="font-bold text-zinc-100 text-lg">{cfg.title}</h3>
-          <p className="text-sm text-zinc-500 mt-1">
-            Order #{order?._id.slice(-8).toUpperCase()} · ৳{order?.totalAmount?.toLocaleString('en-BD')}
-          </p>
-        </div>
-        {action === 'release' && (
-          <div className="bg-emerald-400/10 border border-emerald-400/20 rounded-xl px-4 py-3 text-sm text-emerald-400">
-            ৳{((order?.totalAmount || 0) * 0.975).toFixed(2)} will be credited to seller's wallet (after 2.5% fee).
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="admin-order-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+    >
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: 0.15 }}
+        onClick={() => {
+          if (!loading) onCancel();
+        }}
+        className="fixed inset-0 bg-canvas-light/70 dark:bg-canvas/70"
+      />
+      <motion.form
+        onSubmit={handleSubmit}
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: 4 }}
+        transition={{ duration: 0.15, ease: 'easeOut' }}
+        onClick={(e) => e.stopPropagation()}
+        className="relative z-10 w-full max-w-[460px] rounded-lg bg-surface-light dark:bg-surface-raised border border-border-light dark:border-border shadow-overlay-light dark:shadow-overlay p-6 space-y-4"
+      >
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2
+              id="admin-order-modal-title"
+              className="text-[18px]/[1.4] font-semibold text-ink-primary-light dark:text-ink-primary"
+            >
+              {cfg.title}
+            </h2>
+            <p className="font-mono tabular-nums text-[13px] text-ink-secondary-light dark:text-ink-secondary mt-0.5">
+              #{order?._id.slice(-8).toUpperCase()} — ৳{order?.totalAmount?.toLocaleString('en-BD')}
+            </p>
           </div>
-        )}
-        {action === 'refund' && (
-          <div className="bg-rose-500/10 border border-rose-500/20 rounded-xl px-4 py-3 text-sm text-rose-400">
-            Full ৳{order?.totalAmount?.toLocaleString('en-BD')} will be returned to buyer's wallet.
-          </div>
-        )}
-        <textarea autoFocus value={note} onChange={e => setNote(e.target.value)}
-          placeholder={cfg.required ? 'Reason (required)…' : 'Admin note (optional)…'}
-          rows={3} className="input resize-none" />
-        {error && <p className="text-xs text-rose-400">{error}</p>}
-        <div className="flex gap-2">
-          <button onClick={onCancel} className="flex-1 btn-secondary text-sm py-2.5">Cancel</button>
-          <button onClick={handle} disabled={loading} className={`flex-1 ${cfg.cls} text-sm py-2.5`}>
-            {loading ? 'Processing…' : cfg.btn}
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={loading}
+            aria-label="Close dialog"
+            className="p-1 -mr-1 -mt-1 rounded-sm text-ink-tertiary-light dark:text-ink-tertiary hover:text-ink-primary-light dark:hover:text-ink-primary"
+          >
+            <X aria-hidden="true" className="w-4 h-4" strokeWidth={1.5} />
           </button>
         </div>
-      </motion.div>
-    </motion.div>
+
+        {action === 'release' && (
+          <p className="border-l-2 border-brand-light-500 dark:border-brand-500 pl-3 text-[13px] text-ink-secondary-light dark:text-ink-secondary">
+            <span className="font-mono tabular-nums text-ink-primary-light dark:text-ink-primary font-medium">
+              ৳{((order?.totalAmount || 0) * 0.975).toFixed(2)}
+            </span>{' '}
+            will be credited to the seller wallet after the 2.5% fee.
+          </p>
+        )}
+
+        {action === 'refund' && (
+          <p className="border-l-2 border-status-hold-light dark:border-status-hold pl-3 text-[13px] text-ink-secondary-light dark:text-ink-secondary">
+            Full{' '}
+            <span className="font-mono tabular-nums text-ink-primary-light dark:text-ink-primary font-medium">
+              ৳{order?.totalAmount?.toLocaleString('en-BD')}
+            </span>{' '}
+            will be returned to the buyer wallet.
+          </p>
+        )}
+
+        {isSimulate ? (
+          <div>
+            <label
+              htmlFor="admin-sim-status"
+              className="block text-[13px]/[1.5] font-medium text-ink-secondary-light dark:text-ink-secondary mb-1.5"
+            >
+              Courier status (visible to buyer)
+            </label>
+            <select
+              id="admin-sim-status"
+              value={simStatus}
+              onChange={(e) => setSimStatus(e.target.value)}
+              className="w-full rounded-sm px-3 py-2.5 text-[14px] bg-surface-light dark:bg-surface border border-border-light dark:border-border text-ink-primary-light dark:text-ink-primary focus:outline-none focus:border-brand-400"
+            >
+              {SIMULATE_STATUS_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            {order?.escrowStatus === 'LOCKED' && (
+              <p className="mt-2 text-[12px] text-ink-tertiary-light dark:text-ink-tertiary">
+                Order is currently Locked — this bypasses seller courier dispatch and marks it Shipped automatically.
+              </p>
+            )}
+          </div>
+        ) : (
+          <div>
+            <label
+              htmlFor="admin-order-note"
+              className="block text-[13px]/[1.5] font-medium text-ink-secondary-light dark:text-ink-secondary mb-1.5"
+            >
+              Admin notes {cfg.required ? '(required)' : '(optional)'}
+            </label>
+            <textarea
+              id="admin-order-note"
+              autoFocus
+              rows={3}
+              value={note}
+              onChange={(e) => {
+                setNote(e.target.value);
+                if (error) setError('');
+              }}
+              placeholder={
+                cfg.required ? 'Document the decision or evidence reference' : 'Optional audit note'
+              }
+              className={`w-full rounded-sm px-3.5 py-2.5 text-[14px] bg-surface-light dark:bg-surface border text-ink-primary-light dark:text-ink-primary placeholder:text-ink-tertiary-light dark:placeholder:text-ink-tertiary focus:outline-none resize-none ${
+                error
+                  ? 'border-status-hold-light dark:border-status-hold'
+                  : 'border-border-light dark:border-border focus:border-brand-400'
+              }`}
+            />
+            {error && (
+              <p className="mt-1.5 text-[13px] text-status-hold-light dark:text-[#D17B84]">{error}</p>
+            )}
+          </div>
+        )}
+
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <Button variant="secondary" onClick={onCancel} disabled={loading}>
+            Cancel
+          </Button>
+          <Button type="submit" variant={cfg.variant} loading={loading}>
+            {cfg.btn}
+          </Button>
+        </div>
+      </motion.form>
+    </div>
   );
 };
 
-const STATUS_FILTERS = ['', 'LOCKED', 'SHIPPED', 'DELIVERED', 'RELEASED', 'ON_HOLD', 'REFUNDED'];
+const STATUS_TABS = [
+  { value: '', label: 'All' },
+  { value: 'LOCKED', label: 'In escrow' },
+  { value: 'SHIPPED', label: 'Shipped' },
+  { value: 'DELIVERED', label: 'Delivered' },
+  { value: 'RELEASED', label: 'Released' },
+  { value: 'ON_HOLD', label: 'Under dispute' },
+  { value: 'REFUNDED', label: 'Refunded' },
+];
 
 const AdminOrders = () => {
+  const { toast } = useFeedback();
   const [orders, setOrders] = useState([]);
   const [pagination, setPagination] = useState(null);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('');
   const [page, setPage] = useState(1);
   const [modal, setModal] = useState(null);
-  const [feedback, setFeedback] = useState({});
 
   const fetchOrders = useCallback(async () => {
     setLoading(true);
@@ -89,164 +241,269 @@ const AdminOrders = () => {
       const params = { page, limit: 20 };
       if (statusFilter) params.status = statusFilter;
       const { data } = await adminApi.getOrders(params);
-      setOrders(data.data.orders); setPagination(data.data.pagination);
-    } finally { setLoading(false); }
+      setOrders(data.data.orders);
+      setPagination(data.data.pagination);
+    } finally {
+      setLoading(false);
+    }
   }, [page, statusFilter]);
 
-  useEffect(() => { fetchOrders(); }, [fetchOrders]);
-
-  const showFeedback = (id, msg) => {
-    setFeedback(p => ({ ...p, [id]: msg }));
-    setTimeout(() => setFeedback(p => ({ ...p, [id]: null })), 3000);
-  };
+  useEffect(() => {
+    fetchOrders();
+  }, [fetchOrders]);
 
   const handleAction = async (note) => {
     const { action, order } = modal;
     let res;
-    if (action === 'hold')    res = await adminApi.holdOrder(order._id, note || 'Admin hold');
-    else if (action === 'release') res = await adminApi.releaseOrder(order._id, note);
-    else if (action === 'refund')  res = await adminApi.refundOrder(order._id, note);
-    else if (action === 'simulate_delivery') {
-      res = await adminApi.simulateDelivery(order._id);
-      fetchOrders(); // Refetch all to get updated statuses safely
+    if (action === 'hold') {
+      res = await adminApi.holdOrder(order._id, note);
+    } else if (action === 'release') {
+      res = await adminApi.releaseOrder(order._id, note);
+    } else if (action === 'refund') {
+      res = await adminApi.refundOrder(order._id, note);
+    } else if (action === 'simulate_delivery') {
+      const simRes = await adminApi.simulateStatus(order._id, note);
+      const updatedOrder = simRes.data.data?.order;
+      if (updatedOrder) {
+        setOrders((p) => p.map((o) => (o._id === updatedOrder._id ? updatedOrder : o)));
+      } else {
+        await fetchOrders();
+      }
       setModal(null);
-      showFeedback(order._id, 'Simulated Delivery');
+      toast.success(simRes.data.message || 'Courier status simulated');
       return;
     }
+
     const updated = res.data.data.order;
-    setOrders(p => p.map(o => o._id === updated._id ? updated : o));
+    setOrders((p) => p.map((o) => (o._id === updated._id ? updated : o)));
     setModal(null);
-    showFeedback(order._id, action === 'hold' ? 'On hold' : action === 'release' ? 'Released' : 'Refunded');
+    toast.success(
+      action === 'hold'
+        ? 'Order placed on hold'
+        : action === 'release'
+        ? 'Funds released to seller'
+        : 'Order refunded to buyer'
+    );
   };
 
   return (
-    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-5 sm:space-y-6">
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6">
       <div>
-        <p className="section-label mb-1">Management</p>
-        <h1 className="text-2xl font-bold text-zinc-100">Orders</h1>
-        {pagination && <p className="text-sm text-zinc-600 mt-0.5">{pagination.total} total orders</p>}
+        <h1 className="text-[32px]/[1.2] font-semibold tracking-[-0.01em] text-ink-primary-light dark:text-ink-primary">
+          Orders
+        </h1>
+        {pagination && (
+          <p className="font-mono tabular-nums text-[13px] text-ink-tertiary-light dark:text-ink-tertiary mt-1">
+            {pagination.total.toLocaleString('en-BD')} orders
+          </p>
+        )}
       </div>
 
-      {/* Status tabs */}
-      <div className="flex gap-2 overflow-x-auto pb-1">
-        {STATUS_FILTERS.map(s => (
-          <button key={s || 'all'} onClick={() => { setStatusFilter(s); setPage(1); }}
-            className={`shrink-0 px-4 py-1.5 rounded-full text-sm font-medium transition-all
-                        ${statusFilter === s
-                          ? 'bg-violet-500/20 text-violet-400 border border-violet-500/30'
-                          : 'bg-surface-2 text-zinc-500 border border-white/5 hover:border-violet-500/20 hover:text-zinc-300'}`}>
-            {s || 'All'}
-            {s === 'ON_HOLD' && <span className="ml-1.5 text-rose-400">●</span>}
-          </button>
-        ))}
+      {/* Underline filter tabs */}
+      <div
+        role="tablist"
+        aria-label="Filter orders by status"
+        className="flex items-center gap-6 overflow-x-auto border-b border-border-hairline-light dark:border-border-hairline"
+      >
+        {STATUS_TABS.map((tab) => {
+          const active = statusFilter === tab.value;
+          return (
+            <button
+              key={tab.value || 'all'}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => {
+                setStatusFilter(tab.value);
+                setPage(1);
+              }}
+              className={`relative shrink-0 py-3 text-[14px] font-medium transition-colors duration-150 ${
+                active
+                  ? 'text-ink-primary-light dark:text-ink-primary'
+                  : 'text-ink-secondary-light dark:text-ink-secondary hover:text-ink-primary-light dark:hover:text-ink-primary'
+              }`}
+            >
+              <span>{tab.label}</span>
+              {active && (
+                <span
+                  aria-hidden="true"
+                  className="absolute bottom-0 left-0 right-0 h-[2px] bg-brand-light-500 dark:bg-brand-500"
+                />
+              )}
+            </button>
+          );
+        })}
       </div>
 
-      {/* Table */}
-      <div className="card rounded-2xl overflow-hidden">
+      {/* Level 0 Orders Table */}
+      <div className="overflow-x-auto">
         {loading ? (
-          <div className="p-6 space-y-3 animate-pulse">
-            {[...Array(5)].map((_, i) => <div key={i} className="h-16 bg-surface-2 rounded-xl" />)}
+          <div className="divide-y divide-border-hairline-light dark:divide-border-hairline border-b border-border-hairline-light dark:border-border-hairline">
+            {[...Array(5)].map((_, i) => (
+              <div key={i} className="py-4 flex justify-between gap-4">
+                <div className="h-4 w-48 rounded-sm bg-border-hairline-light dark:bg-border-hairline" />
+                <div className="h-4 w-24 rounded-sm bg-border-hairline-light dark:bg-border-hairline" />
+              </div>
+            ))}
           </div>
         ) : orders.length === 0 ? (
-          <p className="text-center py-12 text-zinc-600 text-sm">No orders found.</p>
+          <div className="py-12 text-center border-b border-border-hairline-light dark:border-border-hairline text-[14px] text-ink-secondary-light dark:text-ink-secondary">
+            No orders match this status
+          </div>
         ) : (
-          <div className="divide-y divide-white/5">
-            {orders.map(order => {
-              const isActionable = !['RELEASED', 'REFUNDED'].includes(order.escrowStatus);
-              const isOnHold = order.escrowStatus === 'ON_HOLD';
-              return (
-                <motion.div key={order._id} layout
-                  className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 px-4 sm:px-5 py-4 hover:bg-white/3 transition">
-                  {/* Order info */}
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 mb-0.5">
-                      <Link to={`/orders/${order._id}`} className="font-mono text-sm font-semibold text-zinc-200 hover:text-violet-400 hover:underline transition">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-border-hairline-light dark:border-border-hairline text-[12px]/[1.4] font-semibold text-ink-secondary-light dark:text-ink-secondary">
+                <th className="py-3 pr-4">Order</th>
+                <th className="py-3 px-4">Items and parties</th>
+                <th className="py-3 px-4">Status</th>
+                <th className="py-3 px-4 text-right">Amount</th>
+                <th className="py-3 pl-4 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border-hairline-light dark:divide-border-hairline border-b border-border-hairline-light dark:border-border-hairline">
+              {orders.map((order) => {
+                const isActionable = !['RELEASED', 'REFUNDED', 'RETURNED'].includes(
+                  order.escrowStatus
+                );
+                const isOnHold = order.escrowStatus === 'ON_HOLD';
+
+                return (
+                  <tr
+                    key={order._id}
+                    className="hover:bg-surface-light dark:hover:bg-surface transition-colors duration-150"
+                  >
+                    <td className="py-3.5 pr-4 whitespace-nowrap align-top">
+                      <Link
+                        to={`/orders/${order._id}`}
+                        className="font-mono tabular-nums text-[13px] font-semibold text-ink-primary-light dark:text-ink-primary hover:text-brand-light-500 dark:hover:text-brand-400"
+                      >
                         #{order._id.slice(-8).toUpperCase()}
                       </Link>
-                      <span className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${ESCROW_STYLES[order.escrowStatus] || 'badge-zinc'}`}>
-                        {order.escrowStatus}
-                      </span>
-                    </div>
-                    {order.items?.length > 0 && (
-                      <p className="text-sm font-medium text-zinc-300 mt-0.5 mb-1 truncate">
-                        {order.items.map((item, idx) => (
-                          <span key={idx}>
-                            <Link to={`/products/${item.product}`} className="hover:text-violet-400 hover:underline transition">
-                              {item.title}
-                            </Link>
-                            {idx < order.items.length - 1 ? ', ' : ''}
-                          </span>
-                        ))}
-                      </p>
-                    )}
-                    <p className="text-xs text-zinc-600 truncate">
-                      <span className="text-zinc-500">{order.buyer?.name}</span>
-                      {' → '}
-                      <span className="text-zinc-500">{order.seller?.sellerProfile?.shopName || order.seller?.name}</span>
-                    </p>
-                    {order.disputeNote && (
-                      <p className="text-xs text-amber-400/70 mt-0.5 italic truncate">Note: {order.disputeNote}</p>
-                    )}
-                  </div>
-                  {/* Amount + actions row */}
-                  <div className="flex items-center justify-between sm:justify-end gap-3 sm:gap-4">
-                    <p className="font-semibold text-sm text-zinc-100 shrink-0 hidden sm:block">
-                      ৳{order.totalAmount.toLocaleString('en-BD')}
-                    </p>
-                    <AnimatePresence>
-                      {feedback[order._id] && (
-                        <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-                          className="text-xs text-emerald-400 font-medium shrink-0"><Check className="inline w-5 h-5 mr-1 align-text-bottom" /> {feedback[order._id]}</motion.span>
+                    </td>
+                    <td className="py-3.5 px-4 max-w-md">
+                      {order.items?.length > 0 && (
+                        <p className="text-[14px] font-medium text-ink-primary-light dark:text-ink-primary truncate">
+                          {order.items.map((item, idx) => (
+                            <span key={idx}>
+                              <Link
+                                to={`/products/${item.product}`}
+                                className="hover:text-brand-light-500 dark:hover:text-brand-400"
+                              >
+                                {item.title}
+                              </Link>
+                              {idx < order.items.length - 1 ? ', ' : ''}
+                            </span>
+                          ))}
+                        </p>
                       )}
-                    </AnimatePresence>
-                    {isActionable && (
-                      <div className="flex items-center gap-2 flex-wrap shrink-0">
-                        {order.escrowStatus === 'SHIPPED' && (
-                          <button onClick={() => setModal({ action: 'simulate_delivery', order })}
-                            className="text-xs px-3 py-1.5 rounded-lg bg-violet-500/10 border border-violet-500/20 text-violet-400 hover:bg-violet-500/20 transition font-medium">
-                            Simulate
-                          </button>
-                        )}
-                        {!isOnHold && (
-                          <button onClick={() => setModal({ action: 'hold', order })}
-                            className="text-xs px-3 py-1.5 rounded-lg bg-amber-400/10 border border-amber-400/20 text-amber-400 hover:bg-amber-400/20 transition font-medium">
-                            Hold
-                          </button>
-                        )}
-                        {isOnHold && (
-                          <>
-                            <button onClick={() => setModal({ action: 'release', order })}
-                              className="text-xs px-3 py-1.5 rounded-lg bg-emerald-400/10 border border-emerald-400/20 text-emerald-400 hover:bg-emerald-400/20 transition font-medium">
-                              Release
-                            </button>
-                            <button onClick={() => setModal({ action: 'refund', order })}
-                              className="text-xs px-3 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-400 hover:bg-rose-500/20 transition font-medium">
-                              Refund
-                            </button>
-                          </>
-                        )}
+                      <p className="text-[12px] text-ink-secondary-light dark:text-ink-secondary truncate mt-0.5">
+                        {order.buyer?.name || 'Buyer'} to{' '}
+                        {order.seller?.sellerProfile?.shopName || order.seller?.name || 'Seller'}
+                      </p>
+                      {order.disputeNote && (
+                        <p className="text-[12px] text-status-hold-light dark:text-[#D17B84] truncate mt-0.5">
+                          Note: {order.disputeNote}
+                        </p>
+                      )}
+                    </td>
+                    <td className="py-3.5 px-4 whitespace-nowrap align-top">
+                      <div className="flex flex-col items-start gap-1">
+                        <EscrowStatusBadge status={order.escrowStatus} />
+                        <CourierStatusBadge status={order.courierStatus} />
                       </div>
-                    )}
-                  </div>
-                </motion.div>
-              );
-            })}
-          </div>
-        )}
-
-        {pagination && pagination.pages > 1 && (
-          <div className="flex justify-center gap-2 px-5 py-4 border-t border-white/5">
-            <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={!pagination.hasPrev}
-              className="btn-secondary text-sm px-3 py-1.5 disabled:opacity-30">← Prev</button>
-            <span className="px-3 py-1.5 text-sm text-zinc-600">{pagination.page} / {pagination.pages}</span>
-            <button onClick={() => setPage(p => Math.min(pagination.pages, p + 1))} disabled={!pagination.hasNext}
-              className="btn-secondary text-sm px-3 py-1.5 disabled:opacity-30">Next →</button>
-          </div>
+                    </td>
+                    <td className="py-3.5 px-4 text-right font-mono tabular-nums text-[14px] font-medium text-ink-primary-light dark:text-ink-primary whitespace-nowrap align-top">
+                      ৳{order.totalAmount.toLocaleString('en-BD')}
+                    </td>
+                    <td className="py-3.5 pl-4 text-right whitespace-nowrap align-top">
+                      {isActionable ? (
+                        <div className="inline-flex items-center gap-1">
+                          {['LOCKED', 'SHIPPED'].includes(order.escrowStatus) && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setModal({ action: 'simulate_delivery', order })}
+                            >
+                              Simulate
+                            </Button>
+                          )}
+                          {!isOnHold && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setModal({ action: 'hold', order })}
+                            >
+                              Hold
+                            </Button>
+                          )}
+                          {isOnHold && (
+                            <>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setModal({ action: 'release', order })}
+                              >
+                                Release
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setModal({ action: 'refund', order })}
+                                className="text-status-hold-light dark:text-[#D17B84]"
+                              >
+                                Refund
+                              </Button>
+                            </>
+                          )}
+                        </div>
+                      ) : (
+                        <Button as={Link} to={`/orders/${order._id}`} variant="ghost" size="sm">
+                          View
+                        </Button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         )}
       </div>
 
+      {pagination && pagination.pages > 1 && (
+        <div className="flex items-center justify-center gap-3 pt-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={!pagination.hasPrev}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+          >
+            Previous
+          </Button>
+          <span className="font-mono tabular-nums text-[13px] text-ink-secondary-light dark:text-ink-secondary">
+            Page {pagination.page} of {pagination.pages}
+          </span>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={!pagination.hasNext}
+            onClick={() => setPage((p) => Math.min(pagination.pages, p + 1))}
+          >
+            Next
+          </Button>
+        </div>
+      )}
+
       <AnimatePresence>
-        {modal && <ActionModal order={modal.order} action={modal.action} onConfirm={handleAction} onCancel={() => setModal(null)} />}
+        {modal && (
+          <ActionModal
+            order={modal.order}
+            action={modal.action}
+            onConfirm={handleAction}
+            onCancel={() => setModal(null)}
+          />
+        )}
       </AnimatePresence>
     </div>
   );

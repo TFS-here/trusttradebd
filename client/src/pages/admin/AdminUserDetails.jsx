@@ -1,16 +1,45 @@
-import { Star } from 'lucide-react';
 import { useState, useEffect, useCallback } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
+import { ArrowLeft, Star } from 'lucide-react';
 import { adminApi } from '../../api/adminApi';
-import { motion } from 'framer-motion';
+import Badge, { EscrowStatusBadge } from '../../components/ui/Badge';
+import Button from '../../components/ui/Button';
 
-const RoleBadge = ({ role }) => {
-  const styles = {
-    buyer:  'badge-violet',
-    seller: 'bg-emerald-400/15 text-emerald-400 border border-emerald-400/20 badge',
-    admin:  'bg-zinc-100/10 text-zinc-200 border border-white/20 badge',
-  };
-  return <span className={`${styles[role] || 'badge-zinc'} text-xs font-semibold px-2.5 py-1 rounded-full capitalize`}>{role}</span>;
+const ROLE_LABEL = {
+  buyer: 'Buyer',
+  seller: 'Seller',
+  admin: 'Admin',
+};
+
+const getInitials = (name = '') => {
+  const parts = String(name).trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return 'U';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+};
+
+const UserAvatar = ({ user }) => {
+  const [failed, setFailed] = useState(false);
+
+  if (user?.avatar && !failed) {
+    return (
+      <img
+        src={user.avatar}
+        alt={user.name}
+        onError={() => setFailed(true)}
+        className="w-16 h-16 rounded-md object-cover border border-border-hairline-light dark:border-border-hairline shrink-0"
+      />
+    );
+  }
+
+  return (
+    <span
+      aria-hidden="true"
+      className="w-16 h-16 rounded-md bg-canvas-light dark:bg-surface-raised border border-border-light dark:border-border text-[18px] font-semibold text-ink-primary-light dark:text-ink-primary flex items-center justify-center shrink-0"
+    >
+      {getInitials(user?.name)}
+    </span>
+  );
 };
 
 const AdminUserDetails = () => {
@@ -26,7 +55,7 @@ const AdminUserDetails = () => {
       const res = await adminApi.getUser(id);
       setData(res.data.data);
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to load user details.');
+      setError(err.response?.data?.message || 'Failed to load user details');
     } finally {
       setLoading(false);
     }
@@ -38,20 +67,20 @@ const AdminUserDetails = () => {
 
   if (loading) {
     return (
-      <div className="p-6 max-w-7xl mx-auto space-y-6 animate-pulse">
-        <div className="h-8 w-48 bg-surface-2 rounded-xl" />
-        <div className="h-64 bg-surface-2 rounded-2xl" />
+      <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6">
+        <div className="h-8 w-48 rounded-sm bg-surface-light dark:bg-surface border border-border-hairline-light dark:border-border-hairline" />
+        <div className="h-64 rounded-md bg-surface-light dark:bg-surface border border-border-hairline-light dark:border-border-hairline" />
       </div>
     );
   }
 
   if (error || !data) {
     return (
-      <div className="p-6 max-w-7xl mx-auto text-center py-20">
-        <p className="text-rose-400 mb-4">{error}</p>
-        <button onClick={() => navigate('/admin/users')} className="btn-secondary text-sm">
-          ← Back to Users
-        </button>
+      <div className="p-6 max-w-7xl mx-auto text-center py-20 space-y-4">
+        <p className="text-[15px] text-status-hold-light dark:text-[#D17B84]">{error}</p>
+        <Button variant="secondary" size="sm" onClick={() => navigate('/admin/users')}>
+          Back to users
+        </Button>
       </div>
     );
   }
@@ -59,106 +88,179 @@ const AdminUserDetails = () => {
   const { user, orders, txSummary } = data;
 
   return (
-    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-5 sm:space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
-        <div>
-          <button onClick={() => navigate('/admin/users')} className="text-sm text-zinc-400 hover:text-white transition mb-2">
-            ← Back to Users
-          </button>
-          <h1 className="text-2xl font-bold text-zinc-100 flex items-center gap-3 flex-wrap">
-            User Profile
-            <RoleBadge role={user.role} />
-            {user.isBlocked && <span className="badge-rose text-xs px-2 py-0.5 rounded-full">Blocked</span>}
-          </h1>
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => navigate('/admin/users')}
+            className="px-0"
+          >
+            <ArrowLeft aria-hidden="true" className="w-4 h-4" strokeWidth={1.5} />
+            <span>Back to users</span>
+          </Button>
+          <div className="flex items-center gap-3 flex-wrap">
+            <h1 className="text-[32px]/[1.2] font-semibold tracking-[-0.01em] text-ink-primary-light dark:text-ink-primary">
+              {user.name}
+            </h1>
+            <Badge variant={user.role === 'seller' ? 'brand' : user.role === 'admin' ? 'seal' : 'shipped'}>
+              {ROLE_LABEL[user.role] || user.role}
+            </Badge>
+            {user.isBlocked && <Badge variant="hold">Blocked</Badge>}
+          </div>
         </div>
+
         {user.role === 'seller' && (
-          <Link to={`/admin/users/${user._id}/products`} className="btn-primary text-sm px-4 py-2 self-start">
-            View Seller Products →
-          </Link>
+          <Button as={Link} to={`/admin/users/${user._id}/products`} variant="secondary" size="sm">
+            View seller products
+          </Button>
         )}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        {/* Left Column: Profile & Wallet */}
-        <div className="space-y-6">
-          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="card rounded-2xl p-6 flex flex-col items-center text-center">
-            <img src={user.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(user.name)}&background=7C3AED&color=fff&size=80`}
-                 alt="" className="w-20 h-20 rounded-full object-cover ring-2 ring-violet-500/20 mb-4" />
-            <h2 className="text-lg font-bold text-zinc-100">{user.name}</h2>
-            <p className="text-sm text-zinc-400 mb-4">{user.email}</p>
-            <div className="w-full text-left bg-surface-3 p-4 rounded-xl space-y-2 text-sm text-zinc-300">
-              <p><span className="text-zinc-500">Joined:</span> {new Date(user.createdAt).toLocaleDateString()}</p>
-              <p><span className="text-zinc-500">ID:</span> {user._id}</p>
-              {user.isBlocked && user.blockedReason && (
-                <p className="text-rose-400"><span className="font-semibold">Block Reason:</span> {user.blockedReason}</p>
-              )}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left Column */}
+        <div className="lg:col-span-4 space-y-5">
+          <div className="bg-surface-light dark:bg-surface border border-border-light dark:border-border rounded-md p-6 space-y-4">
+            <div className="flex items-center gap-4">
+              <UserAvatar user={user} />
+              <div className="min-w-0">
+                <p className="text-[16px] font-semibold text-ink-primary-light dark:text-ink-primary truncate">
+                  {user.name}
+                </p>
+                <p className="text-[13px] text-ink-secondary-light dark:text-ink-secondary truncate">
+                  {user.email}
+                </p>
+              </div>
             </div>
-          </motion.div>
 
-          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }} className="card rounded-2xl p-6">
-            <h3 className="text-sm font-semibold text-zinc-100 mb-4 uppercase tracking-wider">Wallet Summary</h3>
-            <div className="space-y-4">
-              <div>
-                <p className="text-xs text-zinc-500">Available Balance</p>
-                <p className="text-2xl font-bold text-emerald-400">৳{user.wallet?.balance?.toLocaleString('en-BD') || '0'}</p>
+            <div className="divide-y divide-border-hairline-light dark:divide-border-hairline border-t border-border-hairline-light dark:border-border-hairline text-[13px]">
+              <div className="py-2.5 flex justify-between gap-2">
+                <span className="text-ink-secondary-light dark:text-ink-secondary">Joined</span>
+                <span className="font-mono tabular-nums text-ink-primary-light dark:text-ink-primary">
+                  {new Date(user.createdAt).toLocaleDateString('en-BD', {
+                    day: '2-digit',
+                    month: 'short',
+                    year: 'numeric',
+                  })}
+                </span>
               </div>
-              <div>
-                <p className="text-xs text-zinc-500">Escrow Balance</p>
-                <p className="text-lg font-semibold text-amber-400">৳{user.wallet?.escrowBalance?.toLocaleString('en-BD') || '0'}</p>
+              <div className="py-2.5 flex justify-between gap-2">
+                <span className="text-ink-secondary-light dark:text-ink-secondary">Account ID</span>
+                <span className="font-mono tabular-nums text-ink-primary-light dark:text-ink-primary">
+                  #{user._id.slice(-8).toUpperCase()}
+                </span>
               </div>
             </div>
-          </motion.div>
+
+            {user.isBlocked && user.blockedReason && (
+              <div className="border border-status-hold-light dark:border-status-hold rounded-sm px-3.5 py-2.5 text-[13px] text-ink-primary-light dark:text-ink-primary">
+                Block reason: {user.blockedReason}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-surface-light dark:bg-surface border border-border-light dark:border-border rounded-md p-6 space-y-4">
+            <h2 className="text-[16px] font-semibold text-ink-primary-light dark:text-ink-primary">
+              Wallet summary
+            </h2>
+            <div className="space-y-3">
+              <div>
+                <p className="text-[12px] text-ink-secondary-light dark:text-ink-secondary">
+                  Available balance
+                </p>
+                <p className="font-mono tabular-nums text-[24px] font-semibold text-brand-light-500 dark:text-brand-400">
+                  ৳{(user.wallet?.balance ?? 0).toLocaleString('en-BD')}
+                </p>
+              </div>
+              <div className="pt-3 border-t border-border-hairline-light dark:border-border-hairline">
+                <p className="text-[12px] text-ink-secondary-light dark:text-ink-secondary">
+                  In escrow
+                </p>
+                <p className="font-mono tabular-nums text-[18px] font-semibold text-seal-light dark:text-seal">
+                  ৳{(user.wallet?.escrowBalance ?? 0).toLocaleString('en-BD')}
+                </p>
+              </div>
+            </div>
+          </div>
         </div>
 
-        {/* Right Column: Seller Info & Recent Orders */}
-        <div className="md:col-span-2 space-y-6">
+        {/* Right Column */}
+        <div className="lg:col-span-8 space-y-6">
           {user.role === 'seller' && user.sellerProfile && (
-            <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }} className="card rounded-2xl p-6">
-              <h3 className="text-sm font-semibold text-zinc-100 mb-4 uppercase tracking-wider">Seller Dashboard</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="bg-surface-3 p-4 rounded-xl">
-                  <p className="text-xs text-zinc-500">Shop Name</p>
-                  <p className="text-sm font-semibold text-zinc-200 mt-1 truncate">{user.sellerProfile.shopName || user.name}</p>
-                </div>
-                <div className="bg-surface-3 p-4 rounded-xl">
-                  <p className="text-xs text-zinc-500">Total Sales</p>
-                  <p className="text-sm font-semibold text-zinc-200 mt-1">{user.sellerProfile.totalSales || 0}</p>
-                </div>
-                <div className="bg-surface-3 p-4 rounded-xl">
-                  <p className="text-xs text-zinc-500">Rating</p>
-                  <p className="text-sm font-semibold text-amber-400 mt-1"><Star className="inline w-5 h-5 mr-1 align-text-bottom" /> {(user.sellerProfile.rating || 0).toFixed(1)}</p>
-                </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="bg-surface-light dark:bg-surface border border-border-light dark:border-border rounded-md p-5">
+                <p className="text-[12px] text-ink-secondary-light dark:text-ink-secondary">Shop name</p>
+                <p className="text-[16px] font-semibold text-ink-primary-light dark:text-ink-primary mt-1 truncate">
+                  {user.sellerProfile.shopName || user.name}
+                </p>
               </div>
-            </motion.div>
+              <div className="bg-surface-light dark:bg-surface border border-border-light dark:border-border rounded-md p-5">
+                <p className="text-[12px] text-ink-secondary-light dark:text-ink-secondary">Total sales</p>
+                <p className="font-mono tabular-nums text-[20px] font-semibold text-ink-primary-light dark:text-ink-primary mt-1">
+                  {(user.sellerProfile.totalSales || 0).toLocaleString('en-BD')}
+                </p>
+              </div>
+              <div className="bg-surface-light dark:bg-surface border border-border-light dark:border-border rounded-md p-5">
+                <p className="text-[12px] text-ink-secondary-light dark:text-ink-secondary">Rating</p>
+                <p className="inline-flex items-center gap-1.5 font-mono tabular-nums text-[20px] font-semibold text-ink-primary-light dark:text-ink-primary mt-1">
+                  <Star
+                    aria-hidden="true"
+                    strokeWidth={1.5}
+                    className="w-4 h-4 text-seal-light dark:text-seal fill-current"
+                  />
+                  <span>{(user.sellerProfile.rating || 0).toFixed(1)}</span>
+                </p>
+              </div>
+            </div>
           )}
 
-          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.3 }} className="card rounded-2xl p-6">
-            <h3 className="text-sm font-semibold text-zinc-100 mb-4 uppercase tracking-wider">Recent Orders</h3>
+          {/* Recent Orders — Level 0 table */}
+          <section className="space-y-3">
+            <h2 className="text-[18px]/[1.4] font-semibold text-ink-primary-light dark:text-ink-primary">
+              Recent orders
+            </h2>
             {orders.length === 0 ? (
-              <p className="text-sm text-zinc-500 py-4 text-center">No orders found.</p>
+              <div className="py-10 text-center border-y border-border-hairline-light dark:border-border-hairline text-[14px] text-ink-secondary-light dark:text-ink-secondary">
+                No orders found
+              </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm whitespace-nowrap">
+                <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="text-zinc-500 border-b border-white/5">
-                      <th className="pb-3 font-medium">Order ID</th>
-                      <th className="pb-3 font-medium">Date</th>
-                      <th className="pb-3 font-medium text-right">Amount</th>
-                      <th className="pb-3 font-medium text-right">Status</th>
+                    <tr className="border-b border-border-hairline-light dark:border-border-hairline text-[12px]/[1.4] font-semibold text-ink-secondary-light dark:text-ink-secondary">
+                      <th className="py-3 pr-4">Order</th>
+                      <th className="py-3 px-4">Date</th>
+                      <th className="py-3 px-4">Status</th>
+                      <th className="py-3 pl-4 text-right">Amount</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-white/5">
-                    {orders.map(order => (
-                      <tr key={order._id} className="text-zinc-300">
-                        <td className="py-3">
-                          <Link to={`/admin/orders?search=${order._id}`} className="font-mono text-xs text-violet-400 hover:underline">
-                            {order._id.slice(-8)}
+                  <tbody className="divide-y divide-border-hairline-light dark:divide-border-hairline border-b border-border-hairline-light dark:border-border-hairline">
+                    {orders.map((order) => (
+                      <tr
+                        key={order._id}
+                        className="hover:bg-surface-light dark:hover:bg-surface transition-colors duration-150"
+                      >
+                        <td className="py-3.5 pr-4 whitespace-nowrap">
+                          <Link
+                            to={`/orders/${order._id}`}
+                            className="font-mono tabular-nums text-[13px] font-semibold text-ink-primary-light dark:text-ink-primary hover:text-brand-light-500 dark:hover:text-brand-400"
+                          >
+                            #{order._id.slice(-8).toUpperCase()}
                           </Link>
                         </td>
-                        <td className="py-3">{new Date(order.createdAt).toLocaleDateString()}</td>
-                        <td className="py-3 text-right font-medium">৳{order.totalAmount}</td>
-                        <td className="py-3 text-right">
-                          <span className="text-xs font-semibold px-2 py-1 rounded bg-surface-3">{order.escrowStatus}</span>
+                        <td className="py-3.5 px-4 font-mono tabular-nums text-[13px] text-ink-tertiary-light dark:text-ink-tertiary whitespace-nowrap">
+                          {new Date(order.createdAt).toLocaleDateString('en-BD', {
+                            day: '2-digit',
+                            month: 'short',
+                            year: 'numeric',
+                          })}
+                        </td>
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <EscrowStatusBadge status={order.escrowStatus} />
+                        </td>
+                        <td className="py-3.5 pl-4 text-right font-mono tabular-nums text-[14px] font-medium text-ink-primary-light dark:text-ink-primary whitespace-nowrap">
+                          ৳{order.totalAmount.toLocaleString('en-BD')}
                         </td>
                       </tr>
                     ))}
@@ -166,24 +268,37 @@ const AdminUserDetails = () => {
                 </table>
               </div>
             )}
-          </motion.div>
-          
-          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.4 }} className="card rounded-2xl p-6">
-            <h3 className="text-sm font-semibold text-zinc-100 mb-4 uppercase tracking-wider">Transaction Summary</h3>
+          </section>
+
+          {/* Transaction Summary — Level 0 ledger rows */}
+          <section className="space-y-3">
+            <h2 className="text-[18px]/[1.4] font-semibold text-ink-primary-light dark:text-ink-primary">
+              Transaction summary
+            </h2>
             {txSummary.length === 0 ? (
-              <p className="text-sm text-zinc-500 py-4 text-center">No transactions found.</p>
+              <div className="py-10 text-center border-y border-border-hairline-light dark:border-border-hairline text-[14px] text-ink-secondary-light dark:text-ink-secondary">
+                No transactions recorded
+              </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-                {txSummary.map(tx => (
-                  <div key={tx._id} className="bg-surface-3 p-4 rounded-xl">
-                    <p className="text-xs text-zinc-500">{tx._id}</p>
-                    <p className="text-sm font-semibold text-zinc-200 mt-1">৳{tx.total.toLocaleString('en-BD')}</p>
-                    <p className="text-[10px] text-zinc-500 mt-1">{tx.count} record(s)</p>
+              <div className="divide-y divide-border-hairline-light dark:divide-border-hairline border-y border-border-hairline-light dark:border-border-hairline">
+                {txSummary.map((tx) => (
+                  <div key={tx._id} className="py-3.5 flex items-center justify-between gap-4">
+                    <div>
+                      <p className="text-[14px] font-medium text-ink-primary-light dark:text-ink-primary capitalize">
+                        {String(tx._id).replace(/_/g, ' ').toLowerCase()}
+                      </p>
+                      <p className="font-mono tabular-nums text-[12px] text-ink-tertiary-light dark:text-ink-tertiary">
+                        {tx.count} record{tx.count !== 1 ? 's' : ''}
+                      </p>
+                    </div>
+                    <p className="font-mono tabular-nums text-[14px] font-semibold text-ink-primary-light dark:text-ink-primary">
+                      ৳{tx.total.toLocaleString('en-BD')}
+                    </p>
                   </div>
                 ))}
               </div>
             )}
-          </motion.div>
+          </section>
         </div>
       </div>
     </div>

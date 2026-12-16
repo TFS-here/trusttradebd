@@ -1,32 +1,42 @@
-import { Pencil } from 'lucide-react';
 import { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { Link } from 'react-router-dom';
+import { CheckCircle2, Info, X } from 'lucide-react';
 import { reviewApi } from '../../api/reviewApi';
 import { useAuth } from '../../context/AuthContext';
 import StarRating from './StarRating';
+import Button from '../ui/Button';
 
 const WriteReview = ({ orderId, productId, onSubmitted }) => {
   const { user } = useAuth();
   const [resolvedOrderId, setResolvedOrderId] = useState(orderId || null);
   const [eligibility, setEligibility] = useState(null);
-  const [rating, setRating]           = useState(0);
-  const [comment, setComment]         = useState('');
-  const [loading, setLoading]         = useState(false);
-  const [error, setError]             = useState('');
-  const [submitted, setSubmitted]     = useState(false);
-  const [open, setOpen]               = useState(!!orderId);
+  const [rating, setRating] = useState(0);
+  const [comment, setComment] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [submitted, setSubmitted] = useState(false);
+  const [open, setOpen] = useState(Boolean(orderId));
 
   useEffect(() => {
-    if (!user || user.role !== 'buyer') { setEligibility({ eligible: false, reason: 'login' }); return; }
+    if (!user || user.role !== 'buyer') {
+      setEligibility({ eligible: false, reason: 'login' });
+      return;
+    }
     if (orderId) {
-      reviewApi.checkEligibility(orderId)
+      reviewApi
+        .checkEligibility(orderId)
         .then(({ data }) => setEligibility(data.data))
         .catch(() => setEligibility({ eligible: false, reason: 'error' }));
     } else if (productId) {
-      reviewApi.canReview(productId)
+      reviewApi
+        .canReview(productId)
         .then(({ data }) => {
-          if (data.data.canReview) { setResolvedOrderId(data.data.orderId); setEligibility({ eligible: true }); }
-          else setEligibility({ eligible: false, reason: data.data.reason });
+          if (data.data.canReview) {
+            setResolvedOrderId(data.data.orderId);
+            setEligibility({ eligible: true });
+          } else {
+            setEligibility({ eligible: false, reason: data.data.reason });
+          }
         })
         .catch(() => setEligibility({ eligible: false, reason: 'error' }));
     }
@@ -34,127 +44,159 @@ const WriteReview = ({ orderId, productId, onSubmitted }) => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (rating === 0) { setError('Please select a star rating.'); return; }
-    if (comment.trim().length < 10) { setError('Review must be at least 10 characters.'); return; }
-    setLoading(true); setError('');
+    if (rating === 0) {
+      setError('Select a star rating before publishing');
+      return;
+    }
+    if (comment.trim().length < 10) {
+      setError('Review must be at least 10 characters');
+      return;
+    }
+    setLoading(true);
+    setError('');
     try {
-      const { data } = await reviewApi.create({ orderId: resolvedOrderId, rating, comment: comment.trim() });
-      setSubmitted(true); onSubmitted?.(data.data.review);
-    } catch (err) { setError(err.response?.data?.message || 'Failed to submit. Please try again.'); }
-    finally { setLoading(false); }
+      const { data } = await reviewApi.create({
+        orderId: resolvedOrderId,
+        rating,
+        comment: comment.trim(),
+      });
+      setSubmitted(true);
+      onSubmitted?.(data.data.review);
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to publish review');
+    } finally {
+      setLoading(false);
+    }
   };
 
   if (eligibility === null) return null;
 
-  if (eligibility.reason === 'login' && productId) return (
-    <div className="bg-surface-2 border border-white/8 rounded-2xl px-5 py-4 text-sm text-zinc-500">
-      <a href="/login" className="text-violet-400 font-medium hover:text-violet-300">Sign in</a>
-      {' '}to leave a review after purchasing this product.
-    </div>
-  );
+  if (eligibility.reason === 'login' && productId) {
+    return (
+      <p className="text-[13px] text-ink-secondary-light dark:text-ink-secondary">
+        <Link to="/login" className="text-brand-light-500 dark:text-brand-400 font-medium hover:underline">
+          Sign in
+        </Link>{' '}
+        to write a verified purchase review
+      </p>
+    );
+  }
 
   if (!eligibility.eligible && orderId) return null;
 
-  if (!eligibility.eligible && productId) return (
-    <div className="bg-amber-400/8 border border-amber-400/15 rounded-2xl px-5 py-4 flex items-start gap-3">
-      <svg className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-        <path strokeLinecap="round" strokeLinejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-      </svg>
-      <div>
-        <p className="text-sm font-semibold text-amber-400">Verified purchase required</p>
-        <p className="text-xs text-amber-400/60 mt-0.5">Only buyers who have received this product can leave a review.</p>
+  if (!eligibility.eligible && productId) {
+    return (
+      <div className="flex items-start gap-2.5 border border-border-hairline-light dark:border-border-hairline rounded-md px-4 py-3 bg-surface-light dark:bg-surface">
+        <Info
+          aria-hidden="true"
+          strokeWidth={1.5}
+          className="w-4 h-4 text-ink-tertiary-light dark:text-ink-tertiary shrink-0 mt-0.5"
+        />
+        <p className="text-[13px] text-ink-secondary-light dark:text-ink-secondary">
+          Verified purchase required — buyers who have received this item can leave a review
+        </p>
       </div>
-    </div>
-  );
+    );
+  }
 
-  if (submitted) return (
-    <motion.div initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }}
-      className="bg-emerald-400/10 border border-emerald-400/20 rounded-2xl px-5 py-4 flex items-center gap-3">
-      <svg className="w-5 h-5 text-emerald-400 shrink-0" fill="currentColor" viewBox="0 0 20 20">
-        <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-      </svg>
-      <p className="text-sm font-medium text-emerald-400">Your review has been published. Thank you!</p>
-    </motion.div>
-  );
+  if (submitted) {
+    return (
+      <div className="flex items-center gap-2.5 border border-brand-light-500/40 dark:border-brand-500/40 rounded-md px-4 py-3 bg-surface-light dark:bg-surface">
+        <CheckCircle2
+          aria-hidden="true"
+          strokeWidth={1.5}
+          className="w-4 h-4 text-brand-light-500 dark:text-brand-500 shrink-0"
+        />
+        <p className="text-[14px] font-medium text-ink-primary-light dark:text-ink-primary">
+          Your review has been published
+        </p>
+      </div>
+    );
+  }
 
   const MAX = 1000;
 
-  if (productId && !open) return (
-    <motion.button initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }}
-      onClick={() => setOpen(true)}
-      className="w-full flex items-center justify-center gap-2 py-3 px-5
-                 bg-amber-400/8 border-2 border-dashed border-amber-400/20 rounded-2xl
-                 text-amber-400 font-semibold text-sm hover:bg-amber-400/12 hover:border-amber-400/30 transition-all">
-      <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-        <path strokeLinecap="round" strokeLinejoin="round" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z" />
-      </svg>
-      <Pencil className="inline w-5 h-5 mr-1 align-text-bottom" /> Write a Review — You purchased this product
-    </motion.button>
-  );
+  if (productId && !open) {
+    return (
+      <div>
+        <Button variant="secondary" size="sm" onClick={() => setOpen(true)}>
+          Write review
+        </Button>
+      </div>
+    );
+  }
 
   return (
-    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
-      className="card rounded-2xl border-amber-400/20 p-6" style={{ borderColor: 'rgba(251,191,36,0.2)' }}>
-      <div className="flex items-start justify-between mb-4">
+    <div className="bg-surface-light dark:bg-surface border border-border-light dark:border-border rounded-md p-5 space-y-4">
+      <div className="flex items-start justify-between gap-3">
         <div>
-          <h3 className="font-bold text-zinc-100 text-lg">Write a Review</h3>
-          <p className="text-xs text-emerald-400 font-medium mt-0.5 flex items-center gap-1">
-            <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20">
-              <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-            </svg>
+          <h3 className="text-[18px]/[1.4] font-semibold text-ink-primary-light dark:text-ink-primary">
+            Write a review
+          </h3>
+          <p className="text-[12px] text-brand-light-500 dark:text-brand-400 font-medium mt-0.5">
             Verified purchase
           </p>
         </div>
         {productId && (
-          <button onClick={() => setOpen(false)} className="text-zinc-600 hover:text-zinc-400 transition p-1">
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-            </svg>
+          <button
+            type="button"
+            onClick={() => setOpen(false)}
+            aria-label="Close review form"
+            className="p-1 rounded-sm text-ink-tertiary-light dark:text-ink-tertiary hover:text-ink-primary-light dark:hover:text-ink-primary transition-colors duration-150"
+          >
+            <X aria-hidden="true" className="w-4 h-4" strokeWidth={1.5} />
           </button>
         )}
       </div>
-      <form onSubmit={handleSubmit} className="space-y-5">
+
+      <form onSubmit={handleSubmit} className="space-y-4">
         <div>
-          <label className="block text-sm font-medium text-zinc-400 mb-2">
-            Your rating <span className="text-rose-400">*</span>
-          </label>
+          <span className="block text-[13px]/[1.5] font-medium text-ink-secondary-light dark:text-ink-secondary mb-2">
+            Rating
+          </span>
           <StarRating value={rating} onChange={setRating} size="lg" />
         </div>
+
         <div>
-          <label className="block text-sm font-medium text-zinc-400 mb-1.5">
-            Your review <span className="text-rose-400">*</span>
+          <label
+            htmlFor="review-comment"
+            className="block text-[13px]/[1.5] font-medium text-ink-secondary-light dark:text-ink-secondary mb-1.5"
+          >
+            Review
           </label>
-          <textarea value={comment} onChange={e => setComment(e.target.value.slice(0, MAX))}
-            placeholder="What did you like or dislike? Was the product as described? How was the seller's communication?"
-            rows={4} className={`input resize-none ${error ? 'border-rose-500/50 focus:ring-rose-500/20' : ''}`} />
-          <div className="flex justify-between mt-1">
-            <span className="text-xs text-zinc-600">Minimum 10 characters</span>
-            <span className={`text-xs ${MAX - comment.length < 50 ? 'text-amber-400' : 'text-zinc-600'}`}>
-              {MAX - comment.length} remaining
+          <textarea
+            id="review-comment"
+            value={comment}
+            onChange={(e) => setComment(e.target.value.slice(0, MAX))}
+            placeholder="Share product quality, accuracy to listing, and delivery condition"
+            rows={4}
+            className={`w-full rounded-sm px-3.5 py-2.5 text-[15px]/[1.5] bg-surface-light dark:bg-surface-raised border text-ink-primary-light dark:text-ink-primary placeholder:text-ink-tertiary-light dark:placeholder:text-ink-tertiary focus:outline-none resize-none ${
+              error
+                ? 'border-status-hold-light dark:border-status-hold'
+                : 'border-border-light dark:border-border focus:border-brand-400'
+            }`}
+          />
+          <div className="flex justify-between mt-1.5">
+            <span className="text-[12px] text-ink-tertiary-light dark:text-ink-tertiary">
+              Minimum 10 characters
+            </span>
+            <span className="font-mono tabular-nums text-[12px] text-ink-tertiary-light dark:text-ink-tertiary">
+              {MAX - comment.length} left
             </span>
           </div>
         </div>
-        <AnimatePresence>
-          {error && (
-            <motion.p initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-              className="text-sm text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-xl px-4 py-2.5">
-              {error}
-            </motion.p>
-          )}
-        </AnimatePresence>
-        <button type="submit" disabled={loading || rating === 0} className="btn-primary w-full py-3 disabled:opacity-50">
-          {loading ? (
-            <span className="flex items-center justify-center gap-2">
-              <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-              </svg>
-              Publishing…
-            </span>
-          ) : 'Publish Review'}
-        </button>
+
+        {error && (
+          <p className="text-[13px] text-status-hold-light dark:text-[#D17B84] border-l-2 border-status-hold-light dark:border-status-hold pl-2.5">
+            {error}
+          </p>
+        )}
+
+        <Button type="submit" variant="primary" loading={loading} disabled={rating === 0} className="w-full">
+          Publish review
+        </Button>
       </form>
-    </motion.div>
+    </div>
   );
 };
 

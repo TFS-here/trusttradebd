@@ -4,7 +4,7 @@ const Product = require('../models/Product.model');
 const User = require('../models/User.model');
 const { lockFunds, releaseFunds, refundFunds, getPlatformFeePercent } = require('../utils/escrow');
 const ApiError = require('../utils/apiError');
-const { sendOrderConfirmationEmail } = require('../utils/sendEmail');
+const { sendOrderConfirmationEmail, sendOrderDeliveredEmail } = require('../utils/sendEmail');
 const pathaoService = require('./pathao.service');
 const env = require('../config/env');
 
@@ -517,6 +517,26 @@ class OrderService {
     }
 
     return order;
+  }
+
+  /**
+   * Fire-and-forget notification when courier delivers an order and opens the 24h inspection window.
+   */
+  static notifyOrderDelivered(orderId, clientOrigin) {
+    Order.findById(orderId)
+      .populate('buyer', 'name email')
+      .then((populated) => {
+        if (!populated?.buyer?.email) return null;
+        const frontendUrl = clientOrigin || env.CLIENT_URL;
+        const orderUrl = `${frontendUrl}/orders/${populated._id}`;
+        return sendOrderDeliveredEmail(
+          populated.buyer.email,
+          populated.buyer.name,
+          populated,
+          orderUrl
+        );
+      })
+      .catch((err) => console.error('Failed to send order delivered email:', err));
   }
 }
 

@@ -10,6 +10,7 @@ export const orderApi = {
   ship: (id, data)     => apiClient.patch(`/orders/${id}/ship`, data),
   confirmDelivery: (id)=> apiClient.patch(`/orders/${id}/confirm-delivery`),
   cancel: (id)         => apiClient.patch(`/orders/${id}/cancel`),
+  downloadReceipt: (id)=> apiClient.get(`/orders/${id}/receipt`, { responseType: 'blob' }),
 };
 
 // ── Payment (SSLCommerz) ──────────────────────────────────────────

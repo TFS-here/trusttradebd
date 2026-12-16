@@ -1,36 +1,39 @@
-import { Siren } from 'lucide-react';
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { motion } from 'framer-motion';
+import { Film, Upload, X } from 'lucide-react';
 import axios from 'axios';
+import Button from '../ui/Button';
 
 const API = import.meta.env.VITE_API_URL || '/api';
 
 /**
- * DisputeForm
- * ─────────────────────────────────────────────────────────────────
- * Buyer submits a dispute with:
- *   - A written reason
- *   - An unboxing video file (uploaded to Cloudinary via /api/upload/video)
- *
- * Props:
- *   orderId    — the Order._id
- *   onSuccess  — called after successful submission
- *   onCancel   — called when buyer closes the form
+ * DisputeForm (Level 2 modal)
+ * Submits a dispute reason and unboxing proof video.
  */
 const DisputeForm = ({ orderId, onSuccess, onCancel }) => {
-  const [reason, setReason]         = useState('');
-  const [videoFile, setVideoFile]   = useState(null);
+  const [reason, setReason] = useState('');
+  const [videoFile, setVideoFile] = useState(null);
   const [uploadProgress, setUploadProgress] = useState(0);
-  const [uploading, setUploading]   = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError]           = useState('');
+  const [error, setError] = useState('');
   const fileRef = useRef(null);
+
+  useEffect(() => {
+    const handleKey = (e) => {
+      if (e.key === 'Escape' && !uploading && !submitting) {
+        onCancel();
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [uploading, submitting, onCancel]);
 
   const handleFileChange = (e) => {
     const file = e.target.files[0];
     if (!file) return;
     if (file.size > 100 * 1024 * 1024) {
-      setError('Video must be under 100MB.');
+      setError('Video file must be under 100 MB');
       return;
     }
     setVideoFile(file);
@@ -39,90 +42,135 @@ const DisputeForm = ({ orderId, onSuccess, onCancel }) => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!reason.trim()) { setError('Please describe the problem.'); return; }
-    if (!videoFile)     { setError('An unboxing video is required as proof.'); return; }
+    if (!reason.trim()) {
+      setError('Describe the problem with your order');
+      return;
+    }
+    if (!videoFile) {
+      setError('Upload an unboxing video as proof');
+      return;
+    }
 
     setError('');
     const token = localStorage.getItem('tt_token');
 
     try {
-      // Step 1: Upload video to Cloudinary
       setUploading(true);
+      setUploadProgress(0);
       const formData = new FormData();
       formData.append('video', videoFile);
       const uploadRes = await axios.post(`${API}/upload/video`, formData, {
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'multipart/form-data' },
-        onUploadProgress: (e) => {
-          setUploadProgress(Math.round((e.loaded * 100) / e.total));
+        onUploadProgress: (evt) => {
+          if (evt.total) {
+            setUploadProgress(Math.round((evt.loaded * 100) / evt.total));
+          }
         },
       });
       const videoUrl = uploadRes.data.data.url;
       setUploading(false);
 
-      // Step 2: Submit dispute
       setSubmitting(true);
-      await axios.post(`${API}/disputes`, { orderId, reason, unboxingVideoUrl: videoUrl }, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      await axios.post(
+        `${API}/disputes`,
+        { orderId, reason: reason.trim(), unboxingVideoUrl: videoUrl },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
 
       onSuccess();
     } catch (err) {
       setUploading(false);
       setSubmitting(false);
-      setError(err.response?.data?.message || 'Something went wrong. Please try again.');
+      setError(err.response?.data?.message || 'Could not submit dispute. Try again.');
     }
   };
 
+  const busy = uploading || submitting;
+
   return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
-      onClick={onCancel}
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="dispute-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
     >
       <motion.div
-        initial={{ scale: 0.95, y: 12 }}
-        animate={{ scale: 1, y: 0 }}
-        exit={{ scale: 0.95 }}
-        onClick={e => e.stopPropagation()}
-        className="card-glass rounded-2xl shadow-2xl w-full max-w-lg p-6 space-y-5"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: 0.15 }}
+        onClick={() => {
+          if (!busy) onCancel();
+        }}
+        className="fixed inset-0 bg-canvas-light/70 dark:bg-canvas/70"
+      />
+
+      <motion.div
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: 6 }}
+        transition={{ duration: 0.15, ease: 'easeOut' }}
+        onClick={(e) => e.stopPropagation()}
+        className="relative z-10 w-full max-w-[560px] rounded-lg bg-surface-light dark:bg-surface-raised border border-border-light dark:border-border shadow-overlay-light dark:shadow-overlay p-6 space-y-5"
       >
         {/* Header */}
-        <div>
-          <h3 className="text-lg font-bold text-zinc-100"><Siren className="inline w-5 h-5 mr-1 align-text-bottom" /> Raise a Problem</h3>
-          <p className="text-sm text-zinc-500 mt-1">
-            Describe the issue and upload your unboxing video. Without a video, disputes cannot be accepted.
-          </p>
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2
+              id="dispute-modal-title"
+              className="text-[18px]/[1.4] font-semibold text-ink-primary-light dark:text-ink-primary"
+            >
+              Raise a problem
+            </h2>
+            <p className="text-[13px]/[1.5] text-ink-secondary-light dark:text-ink-secondary mt-1">
+              Describe what arrived and upload your continuous unboxing video for admin review.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={busy}
+            aria-label="Close dispute dialog"
+            className="p-1 -mr-1 -mt-1 rounded-sm text-ink-tertiary-light dark:text-ink-tertiary hover:text-ink-primary-light dark:hover:text-ink-primary disabled:opacity-40 transition-colors duration-150"
+          >
+            <X aria-hidden="true" className="w-4 h-4" strokeWidth={1.5} />
+          </button>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Reason */}
+          {/* Plain textarea */}
           <div>
-            <label className="block text-xs font-semibold text-zinc-400 mb-1.5 uppercase tracking-wider">
-              What's the problem?
+            <label
+              htmlFor="dispute-reason"
+              className="block text-[13px]/[1.5] font-medium text-ink-secondary-light dark:text-ink-secondary mb-1.5"
+            >
+              Problem description
             </label>
             <textarea
+              id="dispute-reason"
               value={reason}
-              onChange={e => setReason(e.target.value)}
-              placeholder="Describe clearly: wrong item, damaged product, missing parts…"
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Explain what is wrong with the item (damaged parcel, wrong model, missing accessories)"
               rows={4}
-              className="input resize-none"
-              disabled={submitting || uploading}
+              disabled={busy}
+              className="w-full rounded-sm px-3.5 py-3 text-[15px]/[1.5] bg-surface-light dark:bg-surface border border-border-light dark:border-border text-ink-primary-light dark:text-ink-primary placeholder:text-ink-tertiary-light dark:placeholder:text-ink-tertiary focus:outline-none focus:border-brand-400 resize-none disabled:opacity-60"
             />
           </div>
 
           {/* Video upload */}
           <div>
-            <label className="block text-xs font-semibold text-zinc-400 mb-1.5 uppercase tracking-wider">
-              Unboxing Video (Required — max 100MB)
-            </label>
-            <div
+            <span className="block text-[13px]/[1.5] font-medium text-ink-secondary-light dark:text-ink-secondary mb-1.5">
+              Unboxing video (max 100 MB)
+            </span>
+            <button
+              type="button"
               onClick={() => fileRef.current?.click()}
-              className={`relative border-2 border-dashed rounded-xl px-4 py-6 text-center cursor-pointer transition
-                ${videoFile
-                  ? 'border-violet-500/40 bg-violet-500/5'
-                  : 'border-white/10 hover:border-violet-500/30 hover:bg-violet-500/5'}`}
+              disabled={busy}
+              className={`w-full border border-dashed rounded-md px-4 py-5 text-center transition-colors duration-150 disabled:opacity-60 ${
+                videoFile
+                  ? 'border-brand-light-500 dark:border-brand-500 bg-surface-light dark:bg-surface'
+                  : 'border-border-light dark:border-border hover:border-brand-400 bg-canvas-light/50 dark:bg-surface/50'
+              }`}
             >
               <input
                 ref={fileRef}
@@ -133,72 +181,73 @@ const DisputeForm = ({ orderId, onSuccess, onCancel }) => {
               />
               {videoFile ? (
                 <div className="space-y-1">
-                  <p className="text-sm font-medium text-violet-400"> {videoFile.name}</p>
-                  <p className="text-xs text-zinc-600">{(videoFile.size / 1024 / 1024).toFixed(1)} MB</p>
-                  <p className="text-xs text-zinc-500">Click to change</p>
+                  <div className="inline-flex items-center gap-2 text-[14px] font-medium text-ink-primary-light dark:text-ink-primary">
+                    <Film aria-hidden="true" className="w-4 h-4 text-brand-light-500 dark:text-brand-400" strokeWidth={1.5} />
+                    <span className="truncate max-w-[340px]">{videoFile.name}</span>
+                  </div>
+                  <p className="font-mono tabular-nums text-[12px] text-ink-tertiary-light dark:text-ink-tertiary">
+                    {(videoFile.size / 1024 / 1024).toFixed(1)} MB — click to replace
+                  </p>
                 </div>
               ) : (
-                <div className="space-y-2">
-                  <div className="text-3xl"></div>
-                  <p className="text-sm text-zinc-400">Click to select your unboxing video</p>
-                  <p className="text-xs text-zinc-600">MP4, MOV, WebM — up to 100MB</p>
+                <div className="space-y-1.5">
+                  <Upload
+                    aria-hidden="true"
+                    className="w-5 h-5 mx-auto text-ink-tertiary-light dark:text-ink-tertiary"
+                    strokeWidth={1.5}
+                  />
+                  <p className="text-[14px] font-medium text-ink-primary-light dark:text-ink-primary">
+                    Select unboxing video
+                  </p>
+                  <p className="text-[12px] text-ink-tertiary-light dark:text-ink-tertiary">
+                    MP4, MOV, or WebM up to 100 MB
+                  </p>
                 </div>
               )}
-            </div>
+            </button>
           </div>
 
-          {/* Upload progress */}
+          {/* Real upload progress bar with mono percentage */}
           {uploading && (
             <div className="space-y-1.5">
-              <div className="flex justify-between text-xs text-zinc-500">
-                <span>Uploading video…</span>
-                <span>{uploadProgress}%</span>
+              <div className="flex justify-between text-[12px] text-ink-secondary-light dark:text-ink-secondary">
+                <span>Uploading unboxing video</span>
+                <span className="font-mono tabular-nums font-medium">{uploadProgress}%</span>
               </div>
-              <div className="h-1.5 bg-white/5 rounded-full overflow-hidden">
-                <motion.div
-                  className="h-full bg-violet-500 rounded-full"
-                  initial={{ width: 0 }}
-                  animate={{ width: `${uploadProgress}%` }}
+              <div className="h-1.5 bg-border-hairline-light dark:bg-border-hairline rounded-sm overflow-hidden">
+                <div
+                  className="h-full bg-brand-light-500 dark:bg-brand-500 origin-left transition-transform duration-150"
+                  style={{ transform: `scaleX(${uploadProgress / 100})` }}
                 />
               </div>
             </div>
           )}
 
-          {/* Warning box */}
-          <div className="bg-amber-400/10 border border-amber-400/20 rounded-xl px-4 py-3 text-xs text-amber-400 leading-relaxed">
-             Your payment will be <strong>held</strong> while we review your dispute. Our admin will watch your unboxing video and decide within 24–72 hours.
-          </div>
+          {/* Escrow hold notice */}
+          <p className="border-l-2 border-seal-light dark:border-seal pl-3 text-[13px]/[1.5] text-ink-secondary-light dark:text-ink-secondary">
+            Escrow funds remain locked until an admin reviews your video and issues a decision.
+          </p>
 
-          {/* Error */}
           {error && (
-            <p className="text-sm text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-xl px-4 py-3">
+            <p
+              role="alert"
+              className="text-[13px] text-status-hold-light dark:text-[#D17B84] border border-status-hold-light dark:border-status-hold rounded-sm px-3.5 py-2.5"
+            >
               {error}
             </p>
           )}
 
-          {/* Buttons */}
-          <div className="flex gap-3 pt-1">
-            <button
-              type="button"
-              onClick={onCancel}
-              disabled={uploading || submitting}
-              className="flex-1 btn-secondary py-2.5 text-sm"
-            >
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <Button variant="secondary" onClick={onCancel} disabled={busy}>
               Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={uploading || submitting}
-              className="flex-1 btn-danger py-2.5 text-sm font-semibold disabled:opacity-60"
-            >
-              {uploading ? `Uploading ${uploadProgress}%…`
-                : submitting ? 'Submitting…'
-                : 'Submit Dispute'}
-            </button>
+            </Button>
+            <Button type="submit" variant="danger" loading={submitting} disabled={busy}>
+              {uploading ? `Uploading ${uploadProgress}%` : submitting ? 'Submitting' : 'Submit dispute'}
+            </Button>
           </div>
         </form>
       </motion.div>
-    </motion.div>
+    </div>
   );
 };
 

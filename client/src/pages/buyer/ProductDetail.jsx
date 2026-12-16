@@ -1,8 +1,9 @@
 import { useState } from 'react';
+import { useParams, Link, useNavigate } from 'react-router-dom';
+import { Check, Minus, Plus, ShieldCheck, Star } from 'lucide-react';
 import { useCart } from '../../context/CartContext';
 import { useAuth } from '../../context/AuthContext';
-import { useParams, Link, useNavigate } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
+import { useFeedback } from '../../context/FeedbackContext';
 import { useProduct } from '../../hooks/useProduct';
 import { productApi } from '../../api/productApi';
 import { adminApi } from '../../api/adminApi';
@@ -11,6 +12,38 @@ import ProductCard from '../../components/product/ProductCard';
 import ReviewSection from '../../components/review/ReviewSection';
 import QASection from '../../components/review/QASection';
 import WriteReview from '../../components/review/WriteReview';
+import Button from '../../components/ui/Button';
+
+const getInitials = (name = '') => {
+  const parts = String(name).trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return 'S';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+};
+
+const SellerAvatar = ({ seller }) => {
+  const [failed, setFailed] = useState(false);
+
+  if (seller?.avatar && !failed) {
+    return (
+      <img
+        src={seller.avatar}
+        alt={seller.name || 'Seller'}
+        onError={() => setFailed(true)}
+        className="w-10 h-10 rounded-md object-cover border border-border-hairline-light dark:border-border-hairline shrink-0"
+      />
+    );
+  }
+
+  return (
+    <span
+      aria-hidden="true"
+      className="w-10 h-10 rounded-md bg-canvas-light dark:bg-surface-raised border border-border-light dark:border-border text-[13px] font-semibold text-ink-primary-light dark:text-ink-primary flex items-center justify-center shrink-0"
+    >
+      {getInitials(seller?.sellerProfile?.shopName || seller?.name)}
+    </span>
+  );
+};
 
 const ProductDetail = () => {
   const { id } = useParams();
@@ -18,132 +51,210 @@ const ProductDetail = () => {
   const { product, related, loading, error } = useProduct(id);
   const { addItem } = useCart();
   const { user } = useAuth();
-  
+  const { toast, confirm, prompt } = useFeedback();
+
   const [deleting, setDeleting] = useState(false);
   const [banning, setBanning] = useState(false);
+  const [selectedImage, setSelectedImage] = useState(0);
+  const [quantity, setQuantity] = useState(1);
+  const [cartFeedback, setCartFeedback] = useState(false);
 
   const handleDeleteProduct = async () => {
-    if (!window.confirm("Are you sure you want to delete this product?")) return;
+    const ok = await confirm({
+      title: 'Delete product',
+      message: 'This listing will be permanently removed and cannot be recovered.',
+      confirmLabel: 'Delete product',
+      danger: true,
+    });
+    if (!ok) return;
     setDeleting(true);
     try {
       await productApi.remove(id);
+      toast.success('Product deleted');
       navigate('/');
     } catch (err) {
-      alert("Failed to delete product: " + (err.response?.data?.message || err.message));
+      toast.error('Failed to delete product: ' + (err.response?.data?.message || err.message));
       setDeleting(false);
     }
   };
 
   const handleToggleBan = async () => {
     if (product.isBanned) {
-      if (!window.confirm("Are you sure you want to unban this product?")) return;
+      const ok = await confirm({
+        title: 'Unban product',
+        message: 'This product will become visible to buyers in the marketplace again.',
+        confirmLabel: 'Unban product',
+      });
+      if (!ok) return;
       setBanning(true);
       try {
         await adminApi.unbanProduct(id);
         window.location.reload();
       } catch (err) {
-        alert("Failed to unban product: " + (err.response?.data?.message || err.message));
+        toast.error('Failed to unban product: ' + (err.response?.data?.message || err.message));
         setBanning(false);
       }
     } else {
-      const reason = window.prompt("Enter reason for banning this product:");
+      const reason = await prompt({
+        title: 'Ban product',
+        label: 'Reason for ban',
+        placeholder: 'Describe the policy or listing violation',
+        confirmLabel: 'Ban product',
+        multiline: true,
+      });
       if (!reason) return;
       setBanning(true);
       try {
         await adminApi.banProduct(id, reason);
         window.location.reload();
       } catch (err) {
-        alert("Failed to ban product: " + (err.response?.data?.message || err.message));
+        toast.error('Failed to ban product: ' + (err.response?.data?.message || err.message));
         setBanning(false);
       }
     }
   };
 
-  const [selectedImage, setSelectedImage] = useState(0);
-  const [quantity, setQuantity]           = useState(1);
-  const [cartFeedback, setCartFeedback]   = useState(false);
-  const [replacedSeller, setReplacedSeller] = useState(false);
-
   const isOutOfStock = !product || product.stock === 0 || !product.isActive;
-  const isLowStock   = product && product.stock > 0 && product.stock <= 5;
-  const maxQty       = product ? Math.min(product.stock, 10) : 1;
+  const maxQty = product ? Math.min(product.stock, 10) : 1;
 
   const handleAddToCart = () => {
     if (isOutOfStock) return;
-    if (!user) { alert('Please log in first to add items to cart.'); navigate('/login'); return; }
-    if (user.role === 'admin' || user.role === 'seller') { alert('Sellers and Admins cannot buy products.'); return; }
+    if (!user) {
+      toast.info('Sign in to add items to cart');
+      navigate('/login');
+      return;
+    }
+    if (user.role === 'admin' || user.role === 'seller') {
+      toast.error('Sellers and admins cannot buy products');
+      return;
+    }
 
     const { replaced } = addItem(product, quantity);
-    if (replaced) setReplacedSeller(true);
+    if (replaced) {
+      toast.info('Cart updated to this seller (single-seller escrow rule)');
+    } else {
+      toast.success('Added to cart');
+    }
     setCartFeedback(true);
-    setTimeout(() => setCartFeedback(false), 2500);
-    setTimeout(() => setReplacedSeller(false), 4000);
+    setTimeout(() => setCartFeedback(false), 2000);
   };
 
   const handleBuyNow = () => {
     if (isOutOfStock) return;
-    if (!user) { alert('Please log in first to buy products.'); navigate('/login'); return; }
-    if (user.role === 'admin' || user.role === 'seller') { alert('Sellers and Admins cannot buy products.'); return; }
+    if (!user) {
+      toast.info('Sign in to buy products');
+      navigate('/login');
+      return;
+    }
+    if (user.role === 'admin' || user.role === 'seller') {
+      toast.error('Sellers and admins cannot buy products');
+      return;
+    }
 
     addItem(product, quantity);
     navigate('/checkout');
   };
 
-  if (loading) return (
-    <div className="max-w-6xl mx-auto px-4 py-12">
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-8 animate-pulse">
-        <div className="aspect-square bg-surface-2 rounded-2xl" />
-        <div className="space-y-4">
-          <div className="h-6 bg-surface-2 rounded-xl w-3/4" />
-          <div className="h-4 bg-surface-2 rounded-xl w-1/2" />
-          <div className="h-10 bg-surface-2 rounded-xl w-1/3" />
+  if (loading) {
+    return (
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-10">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-10">
+          <div className="aspect-square rounded-md bg-surface-light dark:bg-surface border border-border-hairline-light dark:border-border-hairline" />
+          <div className="space-y-4">
+            <div className="h-7 rounded-sm bg-border-hairline-light dark:bg-border-hairline w-3/4" />
+            <div className="h-5 rounded-sm bg-border-hairline-light dark:bg-border-hairline w-1/3" />
+            <div className="h-10 rounded-sm bg-border-hairline-light dark:bg-border-hairline w-1/2" />
+          </div>
         </div>
       </div>
-    </div>
-  );
+    );
+  }
 
-  if (error || !product) return (
-    <div className="max-w-6xl mx-auto px-4 py-12 text-center">
-      <p className="text-zinc-600 text-lg">{error || 'Product not found.'}</p>
-      <Link to="/" className="mt-4 inline-block text-violet-400 hover:text-violet-300">← Back to products</Link>
-    </div>
-  );
+  if (error || !product) {
+    return (
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-16 text-center space-y-4">
+        <p className="text-[16px] text-ink-secondary-light dark:text-ink-secondary">
+          {error || 'Product not found'}
+        </p>
+        <Button as={Link} to="/" variant="secondary" size="sm">
+          Back to marketplace
+        </Button>
+      </div>
+    );
+  }
 
   const { title, description, price, images, rating, reviewCount, stock, seller, category, tags } = product;
+  const sellerVerified = Boolean(seller?.isVerified || seller?.sellerProfile?.isVerified);
+  const sellerName = seller?.sellerProfile?.shopName || seller?.name || 'Seller';
 
   return (
-    <div className="max-w-6xl mx-auto px-4 py-8">
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
+      {/* Admin moderation strip — strictly separated at top */}
+      {user?.role === 'admin' && (
+        <div className="mb-6 flex items-center justify-between gap-3 flex-wrap rounded-md border border-status-hold-light dark:border-status-hold bg-surface-light dark:bg-surface px-4 py-2.5">
+          <div className="text-[13px] text-ink-primary-light dark:text-ink-primary">
+            <span className="font-semibold">Admin controls</span>
+            {product.isBanned && (
+              <span className="ml-2 text-ink-secondary-light dark:text-ink-secondary">
+                Listing currently banned{product.bannedReason ? ` (${product.bannedReason})` : ''}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" size="sm" onClick={handleToggleBan} loading={banning}>
+              {product.isBanned ? 'Unban product' : 'Ban product'}
+            </Button>
+            <Button variant="danger" size="sm" onClick={handleDeleteProduct} loading={deleting}>
+              Delete product
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* Breadcrumb */}
-      <nav className="flex items-center gap-2 text-sm text-zinc-600 mb-6">
-        <Link to="/" className="hover:text-zinc-400 transition">Home</Link>
-        <span>/</span>
-        <Link to="/" className="hover:text-zinc-400 transition">Products</Link>
-        <span>/</span>
-        <span className="capitalize text-zinc-500">{category}</span>
-        <span>/</span>
-        <span className="text-zinc-400 line-clamp-1">{title}</span>
+      <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-[13px] text-ink-tertiary-light dark:text-ink-tertiary mb-6 overflow-x-auto whitespace-nowrap">
+        <Link to="/" className="hover:text-ink-primary-light dark:hover:text-ink-primary transition-colors duration-150">
+          Home
+        </Link>
+        <span aria-hidden="true">/</span>
+        <Link to="/" className="hover:text-ink-primary-light dark:hover:text-ink-primary transition-colors duration-150">
+          Products
+        </Link>
+        <span aria-hidden="true">/</span>
+        <span className="capitalize">{category}</span>
+        <span aria-hidden="true">/</span>
+        <span className="text-ink-secondary-light dark:text-ink-secondary truncate">{title}</span>
       </nav>
 
-      {/* Main grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-10 mb-16">
-
-        {/* Images */}
+      {/* Main 2-column detail grid */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-10 mb-14">
+        {/* Gallery */}
         <div className="space-y-3">
-          <motion.div key={selectedImage} initial={{ opacity: 0.7 }} animate={{ opacity: 1 }}
-            className="aspect-square rounded-2xl overflow-hidden bg-surface-2 border border-white/5 relative group">
-            <img src={images?.[selectedImage] || '/placeholder-product.jpg'} alt={title}
-              className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-              onError={e => { e.target.src = '/placeholder-product.jpg'; }} />
-            {/* Gradient overlay */}
-            <div className="absolute inset-0 bg-gradient-to-t from-surface-0/40 via-transparent to-transparent" />
-          </motion.div>
+          <div className="aspect-square rounded-md overflow-hidden bg-surface-light dark:bg-surface border border-border-light dark:border-border">
+            <img
+              src={images?.[selectedImage] || '/placeholder-product.jpg'}
+              alt={title}
+              className="w-full h-full object-cover"
+              onError={(e) => {
+                e.target.src = '/placeholder-product.jpg';
+              }}
+            />
+          </div>
+
           {images?.length > 1 && (
             <div className="flex gap-2 overflow-x-auto pb-1">
               {images.map((img, i) => (
-                <button key={i} onClick={() => setSelectedImage(i)}
-                  className={`shrink-0 w-16 h-16 rounded-xl overflow-hidden border-2 transition-all
-                              ${i === selectedImage ? 'border-violet-500/60 shadow-glow-violet/20' : 'border-white/8 hover:border-white/20'}`}>
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => setSelectedImage(i)}
+                  aria-label={`View image ${i + 1}`}
+                  className={`shrink-0 w-14 h-14 rounded-sm overflow-hidden border transition-colors duration-150 ${
+                    i === selectedImage
+                      ? 'border-2 border-brand-light-500 dark:border-brand-500'
+                      : 'border-border-light dark:border-border hover:border-ink-tertiary-light dark:hover:border-ink-tertiary'
+                  }`}
+                >
                   <img src={img} alt="" className="w-full h-full object-cover" />
                 </button>
               ))}
@@ -151,134 +262,126 @@ const ProductDetail = () => {
           )}
         </div>
 
-        {/* Info */}
+        {/* Info column */}
         <div className="flex flex-col gap-5">
-          <div className="space-y-2">
-            <div className="flex items-start justify-between gap-3">
-              <h1 className="text-2xl font-bold text-zinc-100 leading-snug">{title}</h1>
-              <div className="flex flex-col items-end gap-2 shrink-0">
-                <StockBadge stock={stock} showCount size="sm" />
-                {user?.role === 'admin' && (
-                  <div className="flex gap-2">
-                    <button onClick={handleToggleBan} disabled={banning}
-                      className="text-xs px-2 py-1 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20 hover:bg-amber-500/20 transition">
-                      {banning ? 'Processing...' : (product.isBanned ? 'Unban Product' : 'Ban Product')}
-                    </button>
-                    <button onClick={handleDeleteProduct} disabled={deleting}
-                      className="text-xs px-2 py-1 rounded bg-rose-500/10 text-rose-400 border border-rose-500/20 hover:bg-rose-500/20 transition">
-                      {deleting ? 'Deleting...' : 'Delete Product'}
-                    </button>
-                  </div>
-                )}
-              </div>
+          <div className="space-y-2.5">
+            <h1 className="text-[28px] sm:text-[32px]/[1.2] font-semibold tracking-[-0.01em] text-ink-primary-light dark:text-ink-primary">
+              {title}
+            </h1>
+
+            <div className="flex items-center gap-3 flex-wrap">
+              <StockBadge stock={stock} showCount />
+              {reviewCount > 0 && (
+                <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink-secondary-light dark:text-ink-secondary">
+                  <Star aria-hidden="true" strokeWidth={1.5} className="w-4 h-4 text-seal-light dark:text-seal fill-current" />
+                  <span className="font-mono tabular-nums">
+                    {rating.toFixed(1)}, {reviewCount.toLocaleString('en-BD')} review{reviewCount !== 1 ? 's' : ''}
+                  </span>
+                </span>
+              )}
             </div>
-            {reviewCount > 0 && (
-              <div className="flex items-center gap-2">
-                <div className="flex">
-                  {[1,2,3,4,5].map(s => (
-                    <svg key={s} className={`w-4 h-4 ${s <= Math.round(rating) ? 'text-amber-400' : 'text-zinc-700'}`}
-                         fill="currentColor" viewBox="0 0 20 20">
-                      <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
-                    </svg>
-                  ))}
-                </div>
-                <span className="text-sm text-zinc-500">{rating.toFixed(1)} ({reviewCount} reviews)</span>
-              </div>
-            )}
           </div>
 
           {/* Price */}
-          <div className="text-3xl font-extrabold text-zinc-100">
+          <div className="font-mono tabular-nums text-[32px]/[1.2] font-semibold text-ink-primary-light dark:text-ink-primary">
             ৳{price.toLocaleString('en-BD')}
           </div>
 
-          {/* Seller */}
+          {/* Seller shop card (Level 1) */}
           {seller && (
-            <div className="flex items-center gap-3 py-3 border-y border-white/5">
-              <img src={seller.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(seller.name)}&background=7C3AED&color=fff&size=40`}
-                alt={seller.name} className="w-9 h-9 rounded-full object-cover ring-1 ring-violet-500/20" />
-              <div>
-                <p className="text-xs text-zinc-600">Sold by</p>
-                <p className="text-sm font-medium text-zinc-200">{seller.sellerProfile?.shopName || seller.name}</p>
+            <div className="bg-surface-light dark:bg-surface border border-border-light dark:border-border rounded-md p-4 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <SellerAvatar seller={seller} />
+                <div className="min-w-0">
+                  <p className="text-[12px] text-ink-tertiary-light dark:text-ink-tertiary">Sold by</p>
+                  <p className="text-[14px] font-semibold text-ink-primary-light dark:text-ink-primary truncate">
+                    {sellerName}
+                  </p>
+                </div>
               </div>
+              {sellerVerified && (
+                <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-brand-light-500 dark:text-brand-400 shrink-0">
+                  <ShieldCheck aria-hidden="true" className="w-4 h-4 text-seal-light dark:text-seal" strokeWidth={1.75} />
+                  <span>Verified seller</span>
+                </span>
+              )}
             </div>
           )}
 
-          {/* Low stock warning */}
-          {isLowStock && (
-            <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }}
-              className="flex items-center gap-2 text-sm text-amber-400 bg-amber-400/10 border border-amber-400/20 rounded-xl px-4 py-3">
-              <svg className="w-4 h-4 shrink-0" fill="currentColor" viewBox="0 0 20 20">
-                <path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
-              </svg>
-              Hurry — only {stock} left in stock!
-            </motion.div>
-          )}
-
-          {/* Seller replaced warning */}
-          <AnimatePresence>
-            {replacedSeller && (
-              <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-                className="text-xs text-amber-400 bg-amber-400/10 border border-amber-400/20 rounded-xl px-4 py-2.5">
-                Cart cleared — items from different seller removed.
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* Quantity + Add to Cart */}
+          {/* Quantity stepper + Purchase actions */}
           {!isOutOfStock ? (
-            <div className="flex items-center gap-3">
-              <div className="flex items-center border border-white/10 rounded-xl overflow-hidden bg-surface-2">
-                <button onClick={() => setQuantity(q => Math.max(1, q-1))}
-                  className="px-3 py-2 text-zinc-500 hover:text-zinc-200 hover:bg-white/5 transition text-lg">−</button>
-                <span className="px-4 py-2 font-semibold text-zinc-200 min-w-[2.5rem] text-center">{quantity}</span>
-                <button onClick={() => setQuantity(q => Math.min(maxQty, q+1))}
-                  className="px-3 py-2 text-zinc-500 hover:text-zinc-200 hover:bg-white/5 transition text-lg">+</button>
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+              <div
+                aria-label="Quantity"
+                className="inline-flex items-center self-start border border-border-light dark:border-border rounded-sm bg-surface-light dark:bg-surface"
+              >
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                  disabled={quantity <= 1}
+                  aria-label="Decrease quantity"
+                  className="px-2.5"
+                >
+                  <Minus aria-hidden="true" className="w-3.5 h-3.5" strokeWidth={1.5} />
+                </Button>
+                <span className="w-10 text-center font-mono tabular-nums text-[14px] font-medium text-ink-primary-light dark:text-ink-primary">
+                  {quantity}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setQuantity((q) => Math.min(maxQty, q + 1))}
+                  disabled={quantity >= maxQty}
+                  aria-label="Increase quantity"
+                  className="px-2.5"
+                >
+                  <Plus aria-hidden="true" className="w-3.5 h-3.5" strokeWidth={1.5} />
+                </Button>
               </div>
 
-              <div className="flex flex-1 items-center gap-3">
-                <AnimatePresence mode="wait">
+              <div className="flex flex-1 items-center gap-2.5">
+                <Button variant="secondary" onClick={handleAddToCart} className="flex-1">
                   {cartFeedback ? (
-                    <motion.button key="added" initial={{ scale: 0.95 }} animate={{ scale: 1 }} exit={{ scale: 0.95 }}
-                      className="flex-1 py-3 rounded-xl bg-emerald-400/20 border border-emerald-400/30 text-emerald-400 font-semibold flex items-center justify-center gap-2">
-                      <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                      </svg>
-                      Added!
-                    </motion.button>
+                    <>
+                      <Check aria-hidden="true" className="w-4 h-4 text-brand-light-500 dark:text-brand-400" strokeWidth={1.75} />
+                      <span>Added to cart</span>
+                    </>
                   ) : (
-                    <motion.button key="add" onClick={handleAddToCart} whileTap={{ scale: 0.97 }}
-                      className="flex-1 py-3 rounded-xl bg-violet-500/10 text-violet-400 border border-violet-500/30 hover:bg-violet-500/20 transition-colors font-semibold">
-                      Add to Cart
-                    </motion.button>
+                    'Add to cart'
                   )}
-                </AnimatePresence>
+                </Button>
 
-                <motion.button onClick={handleBuyNow} whileTap={{ scale: 0.97 }}
-                  className="flex-1 py-3 rounded-xl btn-primary whitespace-nowrap">
-                  Buy Now — ৳{(price * quantity).toLocaleString('en-BD')}
-                </motion.button>
+                <Button variant="primary" onClick={handleBuyNow} className="flex-1 whitespace-nowrap">
+                  Buy now
+                </Button>
               </div>
             </div>
           ) : (
-            <button disabled
-              className="w-full py-3 rounded-xl bg-surface-2 border border-white/5 text-zinc-600 font-semibold cursor-not-allowed">
-              Out of Stock — Check back later
-            </button>
+            <Button variant="secondary" disabled className="w-full">
+              Out of stock
+            </Button>
           )}
 
           {/* Description */}
-          <div className="pt-2">
-            <p className="text-sm font-semibold text-zinc-300 mb-1">About this product</p>
-            <p className="text-sm text-zinc-500 whitespace-pre-line leading-relaxed">{description}</p>
+          <div className="pt-4 border-t border-border-hairline-light dark:border-border-hairline space-y-2">
+            <h2 className="text-[14px] font-semibold text-ink-primary-light dark:text-ink-primary">
+              Description
+            </h2>
+            <p className="text-[15px]/[1.6] text-ink-secondary-light dark:text-ink-secondary whitespace-pre-line">
+              {description}
+            </p>
           </div>
 
           {/* Tags */}
           {tags?.length > 0 && (
             <div className="flex flex-wrap gap-2">
-              {tags.map(tag => (
-                <span key={tag} className="text-xs bg-surface-2 border border-white/8 text-zinc-600 px-3 py-1 rounded-full capitalize">
-                  #{tag}
+              {tags.map((tag) => (
+                <span
+                  key={tag}
+                  className="text-[12px] rounded-sm border border-border-hairline-light dark:border-border-hairline text-ink-secondary-light dark:text-ink-secondary px-2.5 py-0.5 capitalize"
+                >
+                  {tag}
                 </span>
               ))}
             </div>
@@ -286,42 +389,44 @@ const ProductDetail = () => {
         </div>
       </div>
 
-      {/* Reviews section */}
-      {product && (
-        <section className="mb-16 space-y-6">
-          <div className="glow-divider" />
-          <div className="flex items-center justify-between">
-            <h2 className="text-xl font-bold text-zinc-100">
-              Customer Reviews
-              {product.reviewCount > 0 && (
-                <span className="ml-2 text-base font-normal text-zinc-600">({product.reviewCount})</span>
-              )}
-            </h2>
-          </div>
+      {/* Reviews section (Level 0 ledger list) */}
+      <section className="pt-10 mb-14 border-t border-border-hairline-light dark:border-border-hairline space-y-6">
+        <div className="flex items-baseline gap-2.5">
+          <h2 className="text-[24px]/[1.3] font-semibold text-ink-primary-light dark:text-ink-primary">
+            Customer reviews
+          </h2>
+          {product.reviewCount > 0 && (
+            <span className="font-mono tabular-nums text-[13px] text-ink-tertiary-light dark:text-ink-tertiary">
+              ({product.reviewCount})
+            </span>
+          )}
+        </div>
 
-          {/* Write a review — verified buyers only */}
-          <WriteReview productId={product._id} onSubmitted={() => window.location.reload()} />
+        <WriteReview productId={product._id} onSubmitted={() => window.location.reload()} />
 
-          <ReviewSection productId={product._id} avgRating={product.rating}
-            reviewCount={product.reviewCount} sellerId={product.seller?._id || product.seller} />
-        </section>
-      )}
+        <ReviewSection
+          productId={product._id}
+          avgRating={product.rating}
+          reviewCount={product.reviewCount}
+          sellerId={product.seller?._id || product.seller}
+        />
+      </section>
 
-      {/* Q&A section */}
-      {product && (
-        <section className="mb-16 space-y-4">
-          <div className="glow-divider" />
-          <QASection productId={product._id} sellerId={product.seller?._id || product.seller} />
-        </section>
-      )}
+      {/* Q&A section (Level 0 ledger list) */}
+      <section className="pt-10 mb-14 border-t border-border-hairline-light dark:border-border-hairline">
+        <QASection productId={product._id} sellerId={product.seller?._id || product.seller} />
+      </section>
 
       {/* Related products */}
       {related?.length > 0 && (
-        <section>
-          <div className="glow-divider mb-6" />
-          <h2 className="text-xl font-bold text-zinc-100 mb-5">Related Products</h2>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-4">
-            {related.map(p => <ProductCard key={p._id} product={p} showSeller={false} />)}
+        <section className="pt-10 border-t border-border-hairline-light dark:border-border-hairline">
+          <h2 className="text-[24px]/[1.3] font-semibold text-ink-primary-light dark:text-ink-primary mb-5">
+            Related products
+          </h2>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5">
+            {related.map((p) => (
+              <ProductCard key={p._id} product={p} showSeller={false} />
+            ))}
           </div>
         </section>
       )}

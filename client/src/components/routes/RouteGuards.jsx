@@ -2,14 +2,12 @@ import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 
 const Spinner = () => (
-  <div className="min-h-screen bg-surface-0 flex items-center justify-center">
-    <div className="flex flex-col items-center gap-4">
-      <div className="relative w-12 h-12">
-        <div className="absolute inset-0 rounded-full border-2 border-violet-500/20" />
-        <div className="absolute inset-0 rounded-full border-2 border-transparent border-t-violet-500 animate-spin" />
-        <div className="absolute inset-2 rounded-full bg-violet-500/10" />
-      </div>
-      <p className="text-sm text-zinc-600 font-medium">Loading…</p>
+  <div className="min-h-screen bg-canvas-light dark:bg-canvas flex items-center justify-center">
+    <div className="flex flex-col items-center gap-3">
+      <div className="w-7 h-7 rounded-full border-2 border-border-light dark:border-border border-t-brand-500 animate-spin" />
+      <p className="text-[13px] font-medium text-ink-secondary-light dark:text-ink-secondary">
+        Loading session
+      </p>
     </div>
   </div>
 );

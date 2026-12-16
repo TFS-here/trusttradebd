@@ -1,45 +1,106 @@
 const PDFDocument = require('pdfkit');
 
-// Brand colours
-const BLUE = '#2563EB';
-const BLUE_LIGHT = '#EFF6FF';
-const BLUE_MID = '#DBEAFE';
-const GRAY_900 = '#111827';
-const GRAY_600 = '#4B5563';
-const GRAY_400 = '#9CA3AF';
-const GRAY_100 = '#F3F4F6';
-const GREEN = '#16A34A';
-const GREEN_LIGHT = '#F0FDF4';
+// Vault & Ledger print tokens (light ledger surface for crisp paper & PDF)
+const EMERALD = '#1F7A5C';
+const EMERALD_DARK = '#176B4F';
+const EMERALD_SOFT = '#EAF4EF';
+const EMERALD_BORDER = '#BFE0D2';
+const BRASS = '#C9A05B';
+const CANVAS = '#F2F4F1';
+const WHITE = '#FFFFFF';
+const BORDER = '#CBD2C8';
+const BORDER_HAIR = '#E2E6E1';
+const INK_PRIMARY = '#10140F';
+const INK_SECONDARY = '#4B5B52';
+const INK_TERTIARY = '#5B6A61';
+
+const STATUS_STYLES = {
+  PENDING_PAYMENT: { label: 'Payment pending', bg: '#F2F4F1', fg: '#55645C', border: '#CBD2C8' },
+  LOCKED: { label: 'Funds locked in escrow', bg: '#F8F3E6', fg: '#9C7A3D', border: '#E4D3AD' },
+  SHIPPED: { label: 'Shipped - in transit', bg: '#EDF3FA', fg: '#2E6BB0', border: '#C7DCF2' },
+  DELIVERED: { label: 'Delivered - inspection window', bg: '#EAF5F4', fg: '#1F7A72', border: '#BEE4E0' },
+  RELEASED: { label: 'Escrow settled & released', bg: '#EAF4EF', fg: '#176B4F', border: '#BFE0D2' },
+  ON_HOLD: { label: 'Under dispute - on hold', bg: '#F8ECEE', fg: '#7A2A32', border: '#E5C2C6' },
+  REFUNDED: { label: 'Refunded to buyer', bg: '#F2F4F1', fg: '#55645C', border: '#CBD2C8' },
+  RETURNED: { label: 'Returned to seller', bg: '#F2F4F1', fg: '#55645C', border: '#CBD2C8' },
+};
+
+/**
+ * Sanitize text for standard Type1 WinAnsi PDFKit fonts (Helvetica / Courier)
+ * so non-WinAnsi characters (like emojis or BDT symbol) never render broken glyphs.
+ */
+function safeText(value, fallback = '') {
+  if (value === undefined || value === null) return fallback;
+  const cleaned = String(value)
+    .replace(/\u09F3/g, 'BDT ')
+    .replace(/[\u2013\u2014\u2212]/g, '-')
+    .replace(/\u2026/g, '...')
+    .replace(/[^\x20-\x7E\xA0-\xFF\n]/g, '')
+    .trim();
+  return cleaned || fallback;
+}
 
 function fmtDate(iso) {
-  if (!iso) return '';
+  if (!iso) return '-';
   try {
     const dt = new Date(iso);
-    if (isNaN(dt)) return iso;
-    // Formatting: 12 July 2026, 02:45 PM
-    return dt.toLocaleString('en-GB', {
-      day: '2-digit', month: 'long', year: 'numeric',
-      hour: '2-digit', minute: '2-digit', hour12: true
-    }).replace(' at ', ', ');
-  } catch (e) {
-    return iso;
+    if (Number.isNaN(dt.getTime())) return safeText(iso, '-');
+    const formatted = dt.toLocaleString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+    return safeText(formatted.replace(' at ', ', '), '-');
+  } catch {
+    return safeText(iso, '-');
   }
 }
 
 function fmtMoney(amount) {
-  try {
-    return `BDT ${Number(amount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  } catch (e) {
-    return String(amount);
-  }
+  const num = Number(amount);
+  if (!Number.isFinite(num)) return 'BDT 0.00';
+  return `BDT ${num.toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function drawBrandMark(doc, x, y, scale = 1.12) {
+  doc
+    .save()
+    .translate(x - 18 * scale, y - 20 * scale)
+    .scale(scale)
+    // Left T (Vault emerald)
+    .path('M18 20 L30 20 L30 24 L26.5 24 L26.5 44 L21.5 44 L21.5 24 L18 24 Z')
+    .fill(EMERALD)
+    // Right T (Escrow brass)
+    .path('M30 20 L44 20 L44 24 L39.5 24 L39.5 44 L34.5 44 L34.5 24 L30 24 Z')
+    .fill(BRASS)
+    // Seal diamond accent
+    .path('M30.5 42 L32 39 L33.5 42 L32 45 Z')
+    .fill(BRASS)
+    .restore();
+}
+
+function drawItemsHeader(doc, y) {
+  doc.rect(50, y, 495, 22).fill(EMERALD);
+  doc.font('Helvetica-Bold').fontSize(8.5).fillColor(WHITE);
+  doc.text('Item', 62, y + 7, { width: 230 });
+  doc.text('Unit Price', 302, y + 7, { width: 82, align: 'right' });
+  doc.text('Qty', 392, y + 7, { width: 46, align: 'right' });
+  doc.text('Total', 446, y + 7, { width: 87, align: 'right' });
+  return y + 22;
 }
 
 /**
- * Generate a PDF receipt for an order
+ * Generate a Vault & Ledger PDF receipt for an order.
  * @param {Object} order - The populated order object
- * @returns {Promise<Buffer>} - A promise that resolves to the PDF buffer
+ * @returns {Promise<Buffer>} - Resolves to the PDF buffer
  */
-function generateReceiptPdf(order) {
+function generateReceiptPdf(order = {}) {
   return new Promise((resolve, reject) => {
     try {
       const doc = new PDFDocument({ margin: 50, size: 'A4' });
@@ -50,211 +111,349 @@ function generateReceiptPdf(order) {
 
       const buyer = order.buyer || {};
       const seller = order.seller || {};
-      const items = order.items || [];
+      const items = Array.isArray(order.items) ? order.items : [];
       const address = order.shippingAddress || {};
 
       const orderId = order._id ? String(order._id) : '';
       const orderShort = orderId ? orderId.slice(-8).toUpperCase() : 'UNKNOWN';
       const createdAt = fmtDate(order.createdAt);
       const status = order.escrowStatus || 'LOCKED';
-      const total = order.totalAmount || 0;
-      const platformFee = order.platformFee || 0;
-      const tracking = order.trackingNumber || '';
+      const total = Number(order.totalAmount || 0);
+      const platformFee = Number(order.platformFee || 0);
+      const tracking = safeText(order.trackingNumber, '');
+      const paymentLabel =
+        order.paymentMethod === 'sslcommerz' ? 'SSLCommerz Gateway' : 'TrustTrade Wallet';
+      const tranId = safeText(order.sslcommerz?.tran_id, '');
+
+      const pageBottom = 770;
+      const ensureSpace = (y, needed) => {
+        if (y + needed <= pageBottom) return y;
+        doc.addPage();
+        return 50;
+      };
 
       // --- Header ---
-      // Draw new premium logo using SVG paths (scaled and translated)
-      const VIOLET = '#7C3AED';
-      const AMBER = '#F59E0B';
-      
-      doc.save()
-         .translate(45, 42) // Position of logo
-         .scale(0.5)        // Scale from 64x64 to 32x32 points
-         // Main shield
-         .path('M32 3 C32 3, 8 10, 8 10 C8 10, 8 34, 8 34 C8 46, 18 56, 32 62 C46 56, 56 46, 56 34 C56 34, 56 10, 56 10 C56 10, 32 3, 32 3Z')
-         .fill(VIOLET)
-         // First T (left)
-         .path('M18 20 L30 20 L30 24 L26.5 24 L26.5 44 L21.5 44 L21.5 24 L18 24 Z')
-         .fill(AMBER)
-         // Second T (right)
-         .path('M30 20 L44 20 L44 24 L39.5 24 L39.5 44 L34.5 44 L34.5 24 L30 24 Z')
-         .fillOpacity(0.85).fill(AMBER)
-         // Diamond accent
-         .path('M30.5 42 L32 39 L33.5 42 L32 45 Z')
-         .fillOpacity(0.7).fill(AMBER)
-         .restore();
+      drawBrandMark(doc, 50, 44, 1.12);
 
-      // Shift text slightly to the right to accommodate the 32px logo
-      doc.font('Helvetica-Bold').fontSize(22).fillColor(VIOLET).text('TrustTrade BD', 85, 48);
-      doc.font('Helvetica').fontSize(9).fillColor(GRAY_400).text('Secure Peer-to-Peer Marketplace', 85, 73);
-      
-      doc.font('Helvetica-Bold').fontSize(16).fillColor(GRAY_900).text('ORDER RECEIPT', 300, 48, { align: 'right' });
-      doc.font('Helvetica').fontSize(9).fillColor(GRAY_400).text(`#${orderShort}`, 300, 68, { align: 'right' });
+      doc.font('Helvetica-Bold').fontSize(18).fillColor(INK_PRIMARY).text('TrustTrade BD', 90, 42);
+      doc
+        .font('Helvetica')
+        .fontSize(8.5)
+        .fillColor(INK_SECONDARY)
+        .text('Escrow-Protected Peer Marketplace', 90, 64);
 
-      // Divider line (matching violet)
-      doc.moveTo(45, 95).lineTo(545, 95).lineWidth(2).stroke(VIOLET);
+      doc
+        .font('Helvetica-Bold')
+        .fontSize(13)
+        .fillColor(INK_PRIMARY)
+        .text('ORDER RECEIPT', 320, 43, { width: 225, align: 'right', characterSpacing: 0.6 });
+      doc
+        .font('Courier-Bold')
+        .fontSize(10)
+        .fillColor(EMERALD_DARK)
+        .text(`#${orderShort}`, 320, 60, { width: 225, align: 'right' });
 
-      // --- STATUS BADGE ---
-      let bgHex = '#F3F4F6';
-      let fgHex = '#374151';
-      const statusColours = {
-        'LOCKED':    ['#FEF3C7', '#92400E'],
-        'SHIPPED':   ['#DBEAFE', '#1E40AF'],
-        'DELIVERED': ['#EDE9FE', '#5B21B6'],
-        'RELEASED':  ['#D1FAE5', '#065F46'],
-        'REFUNDED':  ['#FEE2E2', '#991B1B'],
-        'ON_HOLD':   ['#FEE2E2', '#991B1B'],
+      doc.moveTo(50, 88).lineTo(545, 88).lineWidth(1.5).stroke(EMERALD);
+      doc.moveTo(50, 88).lineTo(122, 88).lineWidth(2).stroke(BRASS);
+
+      // --- Escrow Status Banner ---
+      let y = 102;
+      const st = STATUS_STYLES[status] || {
+        label: safeText(status, 'Order recorded'),
+        bg: CANVAS,
+        fg: INK_SECONDARY,
+        border: BORDER,
       };
-      if (statusColours[status]) {
-        [bgHex, fgHex] = statusColours[status];
-      }
+      doc.roundedRect(50, y, 495, 26, 4).fillAndStroke(st.bg, st.border);
+      doc.font('Helvetica-Bold').fontSize(9).fillColor(st.fg).text(st.label, 62, y + 8, { width: 300 });
+      doc
+        .font('Courier-Bold')
+        .fontSize(8.5)
+        .fillColor(st.fg)
+        .text(status, 340, y + 8.5, { width: 193, align: 'right' });
 
-      // Draw badge background
-      doc.roundedRect(50, 110, 495, 20, 4).fill(bgHex);
-      doc.font('Helvetica-Bold').fontSize(9).fillColor(fgHex).text(`Status: ${status}`, 50, 116, { align: 'center', width: 495 });
+      y += 40;
 
-      // --- ORDER INFO + BUYER + SELLER (3-col) ---
-      doc.font('Helvetica-Bold').fontSize(8).fillColor(BLUE).text('ORDER INFORMATION', 50, 150, { characterSpacing: 1 });
-
-      const buyerName = buyer.name || '—';
-      const buyerEmail = buyer.email || '—';
-      const sellerName = seller.name || '—';
-      const shopName = (seller.sellerProfile && seller.sellerProfile.shopName) ? seller.sellerProfile.shopName : sellerName;
-      const sellerEmail = seller.email || '—';
-
-      // Gray Background for Info box
-      doc.rect(50, 165, 495, 70).fill(GRAY_100);
-      doc.moveTo(50, 185).lineTo(545, 185).lineWidth(0.5).stroke('#E5E7EB');
-      
-      const col1X = 60, col2X = 220, col3X = 380;
-      
-      // Row 1 (Headers)
-      doc.font('Helvetica-Bold').fontSize(8).fillColor(GRAY_600);
-      doc.text('ORDER DETAILS', col1X, 172);
-      doc.text('BUYER', col2X, 172);
-      doc.text('SELLER', col3X, 172);
-      
-      // Row 2 (Values)
-      doc.font('Helvetica-Bold').fontSize(9).fillColor(GRAY_900);
-      doc.text(`#${orderShort}`, col1X, 192);
-      doc.text(buyerName, col2X, 192);
-      doc.text(shopName, col3X, 192);
-
-      // Row 3 (Secondary Values)
-      doc.font('Helvetica').fontSize(8.5).fillColor(GRAY_600);
-      doc.text(createdAt, col1X, 205);
-      doc.text(buyerEmail, col2X, 205);
-      doc.text(sellerEmail, col3X, 205);
-
-      // Row 4 (Tertiary Values)
-      const trackingText = tracking ? `Tracking: ${tracking}` : 'Tracking: Pending';
-      const addressText = [address.address, address.city].filter(Boolean).join(', ');
-      doc.text(trackingText, col1X, 218);
-      doc.text(addressText, col2X, 218);
-
-      // --- ITEMS TABLE ---
-      let y = 260;
-      doc.font('Helvetica-Bold').fontSize(8).fillColor(BLUE).text('ITEMS PURCHASED', 50, y, { characterSpacing: 1 });
+      // --- Order Ledger (3-column dynamic card) ---
+      doc.font('Helvetica-Bold').fontSize(9.5).fillColor(EMERALD_DARK).text('Order ledger', 50, y);
       y += 15;
 
-      // Table Header
-      doc.rect(50, y, 495, 20).fill(BLUE);
-      doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#FFFFFF');
-      doc.text('Item', 60, y + 6);
-      doc.text('Unit Price', 300, y + 6, { width: 80, align: 'right' });
-      doc.text('Qty', 390, y + 6, { width: 50, align: 'right' });
-      doc.text('Total', 450, y + 6, { width: 85, align: 'right' });
-      y += 20;
+      const buyerName = safeText(buyer.name, '-');
+      const buyerEmail = safeText(buyer.email, '-');
+      const buyerPhone = safeText(address.phone, '');
+      const sellerName = safeText(seller.name, '-');
+      const shopName = safeText(seller.sellerProfile?.shopName, sellerName);
+      const sellerEmail = safeText(seller.email, '-');
 
-      // Table Rows
-      let isEven = false;
-      items.forEach(item => {
-        const title = item.title || 'Unknown product';
-        const price = Number(item.price || 0);
-        const qty = Number(item.quantity || 1);
-        const lineTotal = price * qty;
-        
-        if (isEven) {
-          doc.rect(50, y, 495, 20).fill(GRAY_100);
-        }
-        
-        doc.font('Helvetica').fontSize(8.5).fillColor(GRAY_600);
-        doc.text(title.length > 60 ? title.substring(0, 60) + '…' : title, 60, y + 6, { width: 230, height: 15, ellipsis: true });
-        doc.text(fmtMoney(price), 300, y + 6, { width: 80, align: 'right' });
-        doc.text(String(qty), 390, y + 6, { width: 50, align: 'right' });
-        doc.text(fmtMoney(lineTotal), 450, y + 6, { width: 85, align: 'right' });
-        
-        y += 20;
-        isEven = !isEven;
-      });
+      const col1Lines = [
+        { text: `#${orderShort}`, font: 'Courier-Bold', size: 9, color: INK_PRIMARY },
+        { text: `Placed: ${createdAt}`, font: 'Helvetica', size: 8, color: INK_SECONDARY },
+        { text: `Method: ${paymentLabel}`, font: 'Helvetica', size: 8, color: INK_SECONDARY },
+        {
+          text: `Tracking: ${tracking || 'Pending'}`,
+          font: 'Courier',
+          size: 8,
+          color: INK_SECONDARY,
+        },
+        ...(tranId ? [{ text: `Ref: ${tranId}`, font: 'Courier', size: 7.5, color: INK_TERTIARY }] : []),
+      ];
 
-      // Outline the table
-      const tableHeight = y - (275);
-      doc.rect(50, 275, 495, tableHeight).lineWidth(0.5).stroke('#E5E7EB');
+      const col2Lines = [
+        { text: buyerName, font: 'Helvetica-Bold', size: 9, color: INK_PRIMARY },
+        { text: buyerEmail, font: 'Helvetica', size: 8, color: INK_SECONDARY },
+        ...(buyerPhone ? [{ text: buyerPhone, font: 'Courier', size: 8, color: INK_TERTIARY }] : []),
+      ];
 
-      // Totals
-      y += 10;
-      if (platformFee && Number(platformFee) > 0) {
-        doc.font('Helvetica').fontSize(8.5).fillColor(GRAY_600).text('Subtotal', 300, y, { width: 140, align: 'right' });
-        doc.font('Helvetica').fontSize(8.5).fillColor(GRAY_900).text(fmtMoney(total), 450, y, { width: 85, align: 'right' });
-        y += 15;
-        
-        doc.font('Helvetica').fontSize(8.5).fillColor(GRAY_600).text('Platform fee (2.5%)', 300, y, { width: 140, align: 'right' });
-        doc.font('Helvetica').fontSize(8.5).fillColor(GRAY_900).text(`−${fmtMoney(platformFee)}`, 450, y, { width: 85, align: 'right' });
-        y += 15;
-        
-        const sellerRecv = Number(order.sellerReceives !== undefined ? order.sellerReceives : total - platformFee);
-        doc.font('Helvetica').fontSize(8.5).fillColor(GRAY_600).text('Seller received', 300, y, { width: 140, align: 'right' });
-        doc.font('Helvetica').fontSize(8.5).fillColor(GRAY_900).text(fmtMoney(sellerRecv), 450, y, { width: 85, align: 'right' });
-        y += 15;
+      const col3Lines = [
+        { text: shopName, font: 'Helvetica-Bold', size: 9, color: INK_PRIMARY },
+        { text: sellerEmail, font: 'Helvetica', size: 8, color: INK_SECONDARY },
+        ...(sellerName !== '-' && sellerName !== shopName
+          ? [{ text: `Owner: ${sellerName}`, font: 'Helvetica', size: 8, color: INK_TERTIARY }]
+          : []),
+      ];
+
+      const colW = 145;
+      const measureCol = (lines) =>
+        lines.reduce((acc, item) => {
+          doc.font(item.font).fontSize(item.size);
+          return acc + doc.heightOfString(item.text, { width: colW }) + 3;
+        }, 0);
+
+      const headerH = 22;
+      const bodyH = Math.max(54, measureCol(col1Lines), measureCol(col2Lines), measureCol(col3Lines)) + 16;
+      const totalCardH = headerH + bodyH;
+
+      doc.roundedRect(50, y, 495, totalCardH, 4).fill(WHITE);
+      doc.rect(50, y, 495, headerH).fill(CANVAS);
+      doc.roundedRect(50, y, 495, totalCardH, 4).lineWidth(0.75).stroke(BORDER);
+      doc.moveTo(50, y + headerH).lineTo(545, y + headerH).lineWidth(0.5).stroke(BORDER_HAIR);
+      doc.moveTo(215, y).lineTo(215, y + totalCardH).lineWidth(0.5).stroke(BORDER_HAIR);
+      doc.moveTo(380, y).lineTo(380, y + totalCardH).lineWidth(0.5).stroke(BORDER_HAIR);
+
+      const col1X = 62;
+      const col2X = 227;
+      const col3X = 392;
+
+      doc.font('Helvetica-Bold').fontSize(8).fillColor(INK_SECONDARY);
+      doc.text('ORDER DETAILS', col1X, y + 7, { width: colW });
+      doc.text('BUYER', col2X, y + 7, { width: colW });
+      doc.text('SELLER', col3X, y + 7, { width: colW });
+
+      const renderCol = (lines, xPos, startY) => {
+        let curY = startY;
+        lines.forEach((item) => {
+          doc.font(item.font).fontSize(item.size).fillColor(item.color);
+          doc.text(item.text, xPos, curY, { width: colW });
+          curY += doc.heightOfString(item.text, { width: colW }) + 3;
+        });
+      };
+
+      renderCol(col1Lines, col1X, y + headerH + 9);
+      renderCol(col2Lines, col2X, y + headerH + 9);
+      renderCol(col3Lines, col3X, y + headerH + 9);
+
+      y += totalCardH + 18;
+
+      // --- Items Purchased Table ---
+      y = ensureSpace(y, 70);
+      doc.font('Helvetica-Bold').fontSize(9.5).fillColor(EMERALD_DARK).text('Items purchased', 50, y);
+      y += 15;
+
+      let tableStartY = y;
+      y = drawItemsHeader(doc, y);
+
+      let itemsSubtotal = 0;
+
+      if (items.length === 0) {
+        const emptyH = 28;
+        doc.rect(50, y, 495, emptyH).fill(WHITE);
+        doc
+          .font('Helvetica')
+          .fontSize(8.5)
+          .fillColor(INK_TERTIARY)
+          .text('No line items recorded for this order.', 62, y + 9, { width: 470 });
+        y += emptyH;
+        doc.rect(50, tableStartY, 495, y - tableStartY).lineWidth(0.75).stroke(BORDER);
+      } else {
+        items.forEach((item, index) => {
+          const title = safeText(item.title, 'Product');
+          const price = Number(item.price || 0);
+          const qty = Number(item.quantity || 1);
+          const lineTotal = price * qty;
+          itemsSubtotal += lineTotal;
+
+          doc.font('Helvetica').fontSize(8.5);
+          const titleH = doc.heightOfString(title, { width: 228 });
+          const rowH = Math.max(24, titleH + 12);
+
+          if (y + rowH > pageBottom - 20) {
+            doc.rect(50, tableStartY, 495, y - tableStartY).lineWidth(0.75).stroke(BORDER);
+            doc.addPage();
+            y = 50;
+            tableStartY = y;
+            y = drawItemsHeader(doc, y);
+          }
+
+          doc.rect(50, y, 495, rowH).fill(index % 2 === 1 ? CANVAS : WHITE);
+          doc.moveTo(50, y + rowH).lineTo(545, y + rowH).lineWidth(0.5).stroke(BORDER_HAIR);
+
+          doc.font('Helvetica').fontSize(8.5).fillColor(INK_PRIMARY).text(title, 62, y + 7, { width: 228 });
+          doc.font('Courier').fontSize(8.5).fillColor(INK_SECONDARY);
+          doc.text(fmtMoney(price), 302, y + 7, { width: 82, align: 'right' });
+          doc.text(String(qty), 392, y + 7, { width: 46, align: 'right' });
+          doc.font('Courier-Bold').fillColor(INK_PRIMARY).text(fmtMoney(lineTotal), 446, y + 7, {
+            width: 87,
+            align: 'right',
+          });
+
+          y += rowH;
+        });
+
+        doc.rect(50, tableStartY, 495, y - tableStartY).lineWidth(0.75).stroke(BORDER);
       }
 
-      // Top line for total
-      doc.moveTo(350, y).lineTo(545, y).lineWidth(1.5).stroke(BLUE);
-      y += 5;
+      y += 14;
 
-      doc.font('Helvetica-Bold').fontSize(9).fillColor(BLUE).text('TOTAL PAID', 300, y, { width: 140, align: 'right' });
-      doc.font('Helvetica-Bold').fontSize(9).fillColor(BLUE).text(fmtMoney(total), 450, y, { width: 85, align: 'right' });
-      y += 25;
+      // --- Financial Totals Ledger ---
+      const summaryLinesNeeded = platformFee > 0 ? 84 : 44;
+      y = ensureSpace(y, summaryLinesNeeded);
 
-      // --- SHIPPING ADDRESS ---
-      if (Object.keys(address).length > 0) {
-        doc.font('Helvetica-Bold').fontSize(8).fillColor(BLUE).text('DELIVERY ADDRESS', 50, y, { characterSpacing: 1 });
-        y += 15;
-        
-        const addrParts = [
-          address.fullName,
-          address.address,
-          address.city,
-          address.district,
-          address.postalCode,
-          address.phone
-        ].filter(Boolean);
-        
+      if (Math.abs(itemsSubtotal - total) > 0.01 && items.length > 0) {
+        doc
+          .font('Helvetica')
+          .fontSize(8.5)
+          .fillColor(INK_SECONDARY)
+          .text('Items subtotal', 310, y, { width: 128, align: 'right' });
+        doc
+          .font('Courier')
+          .fontSize(8.5)
+          .fillColor(INK_PRIMARY)
+          .text(fmtMoney(itemsSubtotal), 446, y, { width: 87, align: 'right' });
+        y += 16;
+      }
+
+      doc.moveTo(310, y).lineTo(545, y).lineWidth(1.5).stroke(EMERALD);
+      y += 8;
+
+      doc
+        .font('Helvetica-Bold')
+        .fontSize(9.5)
+        .fillColor(INK_PRIMARY)
+        .text('TOTAL PAID', 310, y + 1, { width: 128, align: 'right' });
+      doc
+        .font('Courier-Bold')
+        .fontSize(10.5)
+        .fillColor(EMERALD_DARK)
+        .text(fmtMoney(total), 446, y, { width: 87, align: 'right' });
+      y += 22;
+
+      if (platformFee > 0) {
+        const sellerRecv = Number(
+          order.sellerReceives !== undefined ? order.sellerReceives : Math.max(0, total - platformFee)
+        );
+        doc.moveTo(310, y).lineTo(545, y).lineWidth(0.5).stroke(BORDER_HAIR);
+        y += 7;
+        doc
+          .font('Helvetica')
+          .fontSize(8)
+          .fillColor(INK_TERTIARY)
+          .text('Platform escrow fee', 310, y, { width: 128, align: 'right' });
+        doc
+          .font('Courier')
+          .fontSize(8)
+          .fillColor(INK_SECONDARY)
+          .text(`-${fmtMoney(platformFee)}`, 446, y, { width: 87, align: 'right' });
+        y += 14;
+        doc
+          .font('Helvetica')
+          .fontSize(8)
+          .fillColor(INK_TERTIARY)
+          .text('Seller net settlement', 310, y, { width: 128, align: 'right' });
+        doc
+          .font('Courier-Bold')
+          .fontSize(8)
+          .fillColor(INK_PRIMARY)
+          .text(fmtMoney(sellerRecv), 446, y, { width: 87, align: 'right' });
+        y += 16;
+      }
+
+      y += 8;
+
+      // --- Delivery Address ---
+      const addrParts = [
+        safeText(address.fullName),
+        safeText(address.address),
+        [safeText(address.city), safeText(address.district), safeText(address.postalCode)]
+          .filter(Boolean)
+          .join(', '),
+        address.phone ? `Phone: ${safeText(address.phone)}` : '',
+      ].filter(Boolean);
+
+      if (addrParts.length > 0) {
         const addrText = addrParts.join('\n');
-        
-        doc.rect(50, y, 495, 80).fill(BLUE_LIGHT).lineWidth(0.5).stroke(BLUE_MID);
-        doc.font('Helvetica').fontSize(9).fillColor(GRAY_900).text(addrText, 60, y + 10, { lineGap: 3 });
-        y += 95;
+        doc.font('Helvetica').fontSize(9);
+        const addrHeight = doc.heightOfString(addrText, { width: 471, lineGap: 3 });
+        const boxH = Math.max(46, addrHeight + 20);
+
+        y = ensureSpace(y, boxH + 30);
+        doc.font('Helvetica-Bold').fontSize(9.5).fillColor(EMERALD_DARK).text('Delivery address', 50, y);
+        y += 15;
+
+        doc.roundedRect(50, y, 495, boxH, 4).fillAndStroke(CANVAS, BORDER);
+        doc.font('Helvetica').fontSize(9).fillColor(INK_PRIMARY).text(addrText, 62, y + 10, {
+          width: 471,
+          lineGap: 3,
+        });
+        y += boxH + 16;
       }
 
-      // --- ESCROW NOTE ---
-      doc.rect(50, y, 495, 35).fill(GREEN_LIGHT).lineWidth(0.5).stroke('#BBF7D0');
-      const escrowNote = '🔒  Your payment is protected by TrustTrade BD Escrow. Funds are held securely until you confirm delivery of your order. If you have any issues, contact support or raise a dispute from your order page.';
-      doc.font('Helvetica').fontSize(8).fillColor('#065F46').text(escrowNote, 60, y + 10, { width: 475, lineGap: 2 });
-      y += 50;
+      // --- Escrow Protection Note ---
+      const escrowTitle = 'ESCROW PROTECTION';
+      const escrowNote =
+        'Your payment is protected by TrustTrade BD Escrow. Funds remain locked in the vault until delivery is confirmed and the inspection window clears. For help or disputes, open your order page.';
+      doc.font('Helvetica').fontSize(8);
+      const noteTextH = doc.heightOfString(escrowNote, { width: 465, lineGap: 2 });
+      const noteBoxH = Math.max(42, noteTextH + 26);
 
-      // --- FOOTER ---
-      doc.moveTo(50, y).lineTo(545, y).lineWidth(0.5).stroke('#E5E7EB');
-      y += 10;
-      doc.font('Helvetica').fontSize(8).fillColor(GRAY_400).text('TrustTrade BD  ·  Secure P2P Marketplace  ·  support@trusttrade.bd  ·  trusttrade.bd', 50, y, { align: 'center', width: 495 });
+      y = ensureSpace(y, noteBoxH + 45);
+      doc.roundedRect(50, y, 495, noteBoxH, 4).fillAndStroke(EMERALD_SOFT, EMERALD_BORDER);
+      doc.rect(50, y, 3, noteBoxH).fill(EMERALD);
+      doc
+        .font('Helvetica-Bold')
+        .fontSize(7.5)
+        .fillColor(EMERALD_DARK)
+        .text(escrowTitle, 62, y + 9, { characterSpacing: 0.6 });
+      doc
+        .font('Helvetica')
+        .fontSize(8)
+        .fillColor(INK_PRIMARY)
+        .text(escrowNote, 62, y + 21, { width: 465, lineGap: 2 });
+
+      y += noteBoxH + 18;
+
+      // --- Footer ---
+      y = ensureSpace(y, 34);
+      doc.moveTo(50, y).lineTo(545, y).lineWidth(0.5).stroke(BORDER_HAIR);
+      y += 9;
+      doc
+        .font('Helvetica')
+        .fontSize(8)
+        .fillColor(INK_TERTIARY)
+        .text('TrustTrade BD  |  Escrow-Protected Peer Marketplace  |  support@trusttrade.bd', 50, y, {
+          align: 'center',
+          width: 495,
+        });
       y += 12;
-      
-      const genDate = new Date().toLocaleString('en-GB', {
-        day: '2-digit', month: 'long', year: 'numeric',
-        hour: '2-digit', minute: '2-digit', hour12: true
-      }).replace(' at ', ' at ');
-      
-      doc.text(`Generated on ${genDate}  ·  Order #${orderShort}  ·  This is a computer-generated receipt.`, 50, y, { align: 'center', width: 495 });
+
+      const genDate = fmtDate(new Date());
+      doc
+        .font('Courier')
+        .fontSize(7.5)
+        .fillColor(INK_TERTIARY)
+        .text(`Generated ${genDate}  |  Order #${orderShort}  |  Computer-generated ledger receipt`, 50, y, {
+          align: 'center',
+          width: 495,
+        });
 
       doc.end();
     } catch (err) {
@@ -264,5 +463,5 @@ function generateReceiptPdf(order) {
 }
 
 module.exports = {
-  generateReceiptPdf
+  generateReceiptPdf,
 };

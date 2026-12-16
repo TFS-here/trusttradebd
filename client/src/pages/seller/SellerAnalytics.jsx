@@ -1,28 +1,23 @@
 import { useState, useEffect } from 'react';
-import { orderApi } from '../../api/orderApi';
 import { Link } from 'react-router-dom';
-import { motion } from 'framer-motion';
+import { orderApi } from '../../api/orderApi';
+import { EscrowStatusBadge } from '../../components/ui/Badge';
+import Button from '../../components/ui/Button';
 
-const MetricCard = ({ title, value, icon, bg }) => (
-  <div className={`card p-5 rounded-2xl flex items-center gap-4 ${bg}`}>
-    <div className="w-12 h-12 rounded-xl flex items-center justify-center bg-white/10 text-2xl shrink-0">
-      {icon}
-    </div>
-    <div>
-      <p className="text-sm font-medium opacity-80">{title}</p>
-      <p className="text-2xl font-bold">{value}</p>
-    </div>
+const StatCard = ({ label, value, mono = true }) => (
+  <div className="bg-surface-light dark:bg-surface border border-border-light dark:border-border rounded-md p-5 space-y-1.5">
+    <p className="text-[13px] font-medium text-ink-secondary-light dark:text-ink-secondary">
+      {label}
+    </p>
+    <p
+      className={`text-[28px]/[1.2] font-semibold tracking-[-0.01em] text-ink-primary-light dark:text-ink-primary ${
+        mono ? 'font-mono tabular-nums' : ''
+      }`}
+    >
+      {value}
+    </p>
   </div>
 );
-
-const STATUS_STYLES = {
-  LOCKED:    'bg-amber-100 text-amber-700',
-  SHIPPED:   'bg-blue-100 text-blue-700',
-  DELIVERED: 'bg-indigo-100 text-indigo-700',
-  RELEASED:  'bg-emerald-100 text-emerald-700',
-  ON_HOLD:   'bg-rose-100 text-rose-700',
-  REFUNDED:  'bg-zinc-100 text-zinc-500',
-};
 
 const SellerAnalytics = () => {
   const [data, setData] = useState(null);
@@ -30,124 +25,196 @@ const SellerAnalytics = () => {
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    orderApi.getSellerAnalytics()
-      .then(res => setData(res.data.data))
-      .catch(err => setError(err.response?.data?.message || 'Failed to load analytics'))
+    orderApi
+      .getSellerAnalytics()
+      .then((res) => setData(res.data.data))
+      .catch((err) => setError(err.response?.data?.message || 'Failed to load analytics'))
       .finally(() => setLoading(false));
   }, []);
 
   if (loading) {
     return (
-      <div className="max-w-6xl mx-auto px-4 py-8 space-y-6">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 animate-pulse">
-          {[...Array(4)].map((_, i) => <div key={i} className="h-28 bg-surface-2 rounded-2xl" />)}
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {[...Array(4)].map((_, i) => (
+            <div
+              key={i}
+              className="h-24 rounded-md bg-surface-light dark:bg-surface border border-border-hairline-light dark:border-border-hairline"
+            />
+          ))}
         </div>
-        <div className="h-64 bg-surface-2 rounded-2xl animate-pulse" />
+        <div className="h-64 rounded-md bg-surface-light dark:bg-surface border border-border-hairline-light dark:border-border-hairline" />
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="max-w-6xl mx-auto px-4 py-16 text-center text-rose-400">
-        <p>{error}</p>
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-16 text-center">
+        <p className="text-[15px] text-status-hold-light dark:text-[#D17B84]">{error}</p>
       </div>
     );
   }
 
   const { analytics, recentOrders } = data;
   const { totalOrders, completedOrders, pendingOrders, totalRevenue } = analytics;
+  const otherOrders = Math.max(0, totalOrders - completedOrders - pendingOrders);
 
-  // Simple progress bar segments
-  const completedPercent = totalOrders ? (completedOrders / totalOrders) * 100 : 0;
-  const pendingPercent = totalOrders ? (pendingOrders / totalOrders) * 100 : 0;
-  const otherPercent = totalOrders ? 100 - completedPercent - pendingPercent : 0;
+  const completedPct = totalOrders ? (completedOrders / totalOrders) * 100 : 0;
+  const pendingPct = totalOrders ? (pendingOrders / totalOrders) * 100 : 0;
+  const otherPct = totalOrders ? Math.max(0, 100 - completedPct - pendingPct) : 0;
 
   return (
-    <div className="max-w-6xl mx-auto px-4 py-8 space-y-8">
-      <div>
-        <h1 className="text-2xl font-bold text-zinc-100">Dashboard</h1>
-        <p className="text-sm text-zinc-400 mt-1">Overview of your shop's performance</p>
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-8">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-[32px]/[1.2] font-semibold tracking-[-0.01em] text-ink-primary-light dark:text-ink-primary">
+            Seller dashboard
+          </h1>
+          <p className="text-[15px]/[1.6] text-ink-secondary-light dark:text-ink-secondary mt-1">
+            Net revenue, escrow status mix, and recent incoming orders
+          </p>
+        </div>
+        <Button as={Link} to="/seller/products/new" variant="primary" size="sm">
+          New product
+        </Button>
       </div>
 
+      {/* Stat row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <MetricCard title="Total Revenue" value={`৳${totalRevenue.toLocaleString('en-BD')}`} icon="" bg="text-emerald-400" />
-        <MetricCard title="Total Orders" value={totalOrders} icon="" bg="text-violet-400" />
-        <MetricCard title="Completed" value={completedOrders} icon="" bg="text-blue-400" />
-        <MetricCard title="Pending" value={pendingOrders} icon="" bg="text-amber-400" />
+        <StatCard
+          label="Revenue (net of fee)"
+          value={`৳${totalRevenue.toLocaleString('en-BD')}`}
+        />
+        <StatCard label="Total orders" value={totalOrders.toLocaleString('en-BD')} />
+        <StatCard label="Completed" value={completedOrders.toLocaleString('en-BD')} />
+        <StatCard label="Pending" value={pendingOrders.toLocaleString('en-BD')} />
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-1 card p-6 rounded-2xl space-y-6">
-          <h2 className="text-lg font-bold text-zinc-100">Order Status</h2>
-          {totalOrders > 0 ? (
-            <div className="space-y-4">
-              <div className="h-4 rounded-full flex overflow-hidden bg-surface-3">
-                <motion.div initial={{ width: 0 }} animate={{ width: `${completedPercent}%` }} transition={{ duration: 1 }} className="bg-emerald-400 h-full" />
-                <motion.div initial={{ width: 0 }} animate={{ width: `${pendingPercent}%` }} transition={{ duration: 1 }} className="bg-amber-400 h-full" />
-                <motion.div initial={{ width: 0 }} animate={{ width: `${otherPercent}%` }} transition={{ duration: 1 }} className="bg-rose-400 h-full" />
+      {/* Single horizontal stacked order-status bar */}
+      <section className="bg-surface-light dark:bg-surface border border-border-light dark:border-border rounded-md p-6 space-y-4">
+        <div className="flex items-baseline justify-between gap-4 flex-wrap">
+          <h2 className="text-[18px]/[1.4] font-semibold text-ink-primary-light dark:text-ink-primary">
+            Order status breakdown
+          </h2>
+          <span className="font-mono tabular-nums text-[12px] text-ink-tertiary-light dark:text-ink-tertiary">
+            {totalOrders.toLocaleString('en-BD')} total
+          </span>
+        </div>
+
+        {totalOrders > 0 ? (
+          <>
+            <div className="h-3 rounded-sm flex overflow-hidden bg-border-hairline-light dark:bg-border-hairline">
+              {completedPct > 0 && (
+                <div
+                  style={{ width: `${completedPct}%` }}
+                  className="h-full bg-brand-light-500 dark:bg-brand-500"
+                  title={`Completed: ${completedOrders}`}
+                />
+              )}
+              {pendingPct > 0 && (
+                <div
+                  style={{ width: `${pendingPct}%` }}
+                  className="h-full bg-seal-light dark:bg-seal"
+                  title={`Pending: ${pendingOrders}`}
+                />
+              )}
+              {otherPct > 0 && (
+                <div
+                  style={{ width: `${otherPct}%` }}
+                  className="h-full bg-status-hold-light dark:bg-status-hold"
+                  title={`Disputed / Refunded: ${otherOrders}`}
+                />
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-[13px]">
+              <div className="flex items-center gap-2">
+                <span aria-hidden="true" className="w-2 h-2 rounded-full bg-brand-light-500 dark:bg-brand-500" />
+                <span className="text-ink-secondary-light dark:text-ink-secondary">Completed</span>
+                <span className="font-mono tabular-nums font-medium text-ink-primary-light dark:text-ink-primary">
+                  {completedOrders}
+                </span>
               </div>
-              <div className="space-y-2 text-sm">
-                <div className="flex justify-between text-zinc-300">
-                  <span className="flex items-center gap-2"><div className="w-3 h-3 rounded-full bg-emerald-400" /> Completed</span>
-                  <span className="font-semibold">{completedOrders}</span>
-                </div>
-                <div className="flex justify-between text-zinc-300">
-                  <span className="flex items-center gap-2"><div className="w-3 h-3 rounded-full bg-amber-400" /> Pending</span>
-                  <span className="font-semibold">{pendingOrders}</span>
-                </div>
-                <div className="flex justify-between text-zinc-300">
-                  <span className="flex items-center gap-2"><div className="w-3 h-3 rounded-full bg-rose-400" /> Other</span>
-                  <span className="font-semibold">{totalOrders - completedOrders - pendingOrders}</span>
-                </div>
+              <div className="flex items-center gap-2">
+                <span aria-hidden="true" className="w-2 h-2 rounded-full bg-seal-light dark:bg-seal" />
+                <span className="text-ink-secondary-light dark:text-ink-secondary">Pending</span>
+                <span className="font-mono tabular-nums font-medium text-ink-primary-light dark:text-ink-primary">
+                  {pendingOrders}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span aria-hidden="true" className="w-2 h-2 rounded-full bg-status-hold-light dark:bg-status-hold" />
+                <span className="text-ink-secondary-light dark:text-ink-secondary">Disputed or refunded</span>
+                <span className="font-mono tabular-nums font-medium text-ink-primary-light dark:text-ink-primary">
+                  {otherOrders}
+                </span>
               </div>
             </div>
-          ) : (
-            <p className="text-sm text-zinc-500">No orders yet.</p>
-          )}
+          </>
+        ) : (
+          <p className="text-[14px] text-ink-secondary-light dark:text-ink-secondary">
+            No orders received yet
+          </p>
+        )}
+      </section>
+
+      {/* Recent orders — Level 0 table */}
+      <section className="space-y-4">
+        <div className="flex items-center justify-between gap-4">
+          <h2 className="text-[24px]/[1.3] font-semibold text-ink-primary-light dark:text-ink-primary">
+            Recent orders
+          </h2>
+          <Button as={Link} to="/seller/orders" variant="ghost" size="sm">
+            View all
+          </Button>
         </div>
 
-        <div className="lg:col-span-2 card rounded-2xl overflow-hidden flex flex-col">
-          <div className="p-6 border-b border-white/5 flex justify-between items-center">
-            <h2 className="text-lg font-bold text-zinc-100">Recent Orders</h2>
-            <Link to="/seller/orders" className="text-sm text-violet-400 hover:text-violet-300">View All →</Link>
+        {recentOrders.length === 0 ? (
+          <div className="py-10 text-center border-y border-border-hairline-light dark:border-border-hairline text-[14px] text-ink-secondary-light dark:text-ink-secondary">
+            No recent orders to show
           </div>
-          <div className="flex-1 overflow-x-auto">
-            {recentOrders.length === 0 ? (
-              <div className="p-8 text-center text-zinc-500 text-sm">No recent orders to show.</div>
-            ) : (
-              <table className="w-full text-left text-sm whitespace-nowrap">
-                <thead className="bg-white/5 text-zinc-400">
-                  <tr>
-                    <th className="px-5 py-3 font-medium">Order ID</th>
-                    <th className="px-5 py-3 font-medium">Buyer</th>
-                    <th className="px-5 py-3 font-medium">Amount</th>
-                    <th className="px-5 py-3 font-medium">Status</th>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-border-hairline-light dark:border-border-hairline text-[12px]/[1.4] font-semibold text-ink-secondary-light dark:text-ink-secondary">
+                  <th className="py-3 pr-4">Order</th>
+                  <th className="py-3 px-4">Buyer</th>
+                  <th className="py-3 px-4">Status</th>
+                  <th className="py-3 pl-4 text-right">Amount</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border-hairline-light dark:divide-border-hairline border-b border-border-hairline-light dark:border-border-hairline">
+                {recentOrders.map((order) => (
+                  <tr
+                    key={order._id}
+                    className="hover:bg-surface-light dark:hover:bg-surface transition-colors duration-150"
+                  >
+                    <td className="py-3.5 pr-4 whitespace-nowrap">
+                      <Link
+                        to={`/seller/orders/${order._id}`}
+                        className="font-mono tabular-nums text-[13px] font-semibold text-ink-primary-light dark:text-ink-primary hover:text-brand-light-500 dark:hover:text-brand-400 transition-colors duration-150"
+                      >
+                        #{order._id.slice(-8).toUpperCase()}
+                      </Link>
+                    </td>
+                    <td className="py-3.5 px-4 text-[14px] text-ink-secondary-light dark:text-ink-secondary">
+                      {order.buyer?.name || 'Buyer'}
+                    </td>
+                    <td className="py-3.5 px-4 whitespace-nowrap">
+                      <EscrowStatusBadge status={order.escrowStatus} />
+                    </td>
+                    <td className="py-3.5 pl-4 text-right font-mono tabular-nums text-[14px] font-medium text-ink-primary-light dark:text-ink-primary whitespace-nowrap">
+                      ৳{order.totalAmount.toLocaleString('en-BD')}
+                    </td>
                   </tr>
-                </thead>
-                <tbody className="divide-y divide-white/5">
-                  {recentOrders.map(order => (
-                    <tr key={order._id} className="hover:bg-white/3 transition">
-                      <td className="px-5 py-3">
-                        <Link to={`/seller/orders/${order._id}`} className="font-mono text-zinc-200 hover:text-violet-400 transition">
-                          #{order._id.slice(-8).toUpperCase()}
-                        </Link>
-                      </td>
-                      <td className="px-5 py-3 text-zinc-300">{order.buyer?.name || 'Unknown User'}</td>
-                      <td className="px-5 py-3 text-zinc-200 font-medium">৳{order.totalAmount.toLocaleString('en-BD')}</td>
-                      <td className="px-5 py-3">
-                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold tracking-wide ${STATUS_STYLES[order.escrowStatus] || 'bg-zinc-100 text-zinc-600'}`}>
-                          {order.escrowStatus}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
+                ))}
+              </tbody>
+            </table>
           </div>
-        </div>
-      </div>
+        )}
+      </section>
     </div>
   );
 };

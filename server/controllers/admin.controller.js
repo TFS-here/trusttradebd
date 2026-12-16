@@ -7,6 +7,7 @@ const Review = require('../models/Review.model');
 const SystemSetting = require('../models/SystemSetting.model');
 const { generateToken } = require('../utils/generateToken');
 const { releaseFunds, refundFunds } = require('../utils/escrow');
+const OrderService = require('../services/order.service');
 const ApiError = require('../utils/apiError');
 
 // ─────────────────────────────────────────────────────────────────
@@ -432,7 +433,14 @@ const getOrders = async (req, res, next) => {
     const skip  = (page - 1) * limit;
 
     const filter = {};
-    if (req.query.status) filter.escrowStatus = req.query.status.toUpperCase();
+    if (req.query.status) {
+      const statuses = String(req.query.status)
+        .split(',')
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean);
+      if (statuses.length === 1) filter.escrowStatus = statuses[0];
+      else if (statuses.length > 1) filter.escrowStatus = { $in: statuses };
+    }
     if (req.query.search) {
       // Search by order id prefix
       if (mongoose.Types.ObjectId.isValid(req.query.search)) {
@@ -709,16 +717,25 @@ const hideReview = async (req, res, next) => {
 };
 /**
  * POST /api/admin/orders/:id/simulate-status
- * Simulate any Pathao courier status change for sandbox testing.
+ * Simulate any courier status change from the Admin panel (bypass for sandbox testing).
+ * Automatically promotes LOCKED -> SHIPPED with a MOCK tracking ID if needed.
  * Body: { status: "Delivered" | "On_The_Way" | "Pickup_Requested" | ... }
  */
 const simulateStatus = async (req, res, next) => {
   try {
-    const { status } = req.body;
+    const { status } = req.body || {};
     if (!status) return next(ApiError.badRequest('status is required in the request body.'));
 
     const order = await Order.findById(req.params.id);
     if (!order) return next(ApiError.notFound('Order'));
+
+    if (!['LOCKED', 'SHIPPED'].includes(order.escrowStatus)) {
+      return next(
+        ApiError.badRequest(
+          `Cannot simulate courier status for order in ${order.escrowStatus} state.`
+        )
+      );
+    }
 
     const PATHAO_STATUS_LABELS = {
       Pickup_Requested: 'Pickup Requested',
@@ -729,25 +746,55 @@ const simulateStatus = async (req, res, next) => {
       Returned:         'Returned to Seller',
     };
 
+    const adminActor = { _id: req.user._id, role: 'admin' };
+
+    // Bypass seller Pathao dispatch if order is still in LOCKED escrow
+    if (order.escrowStatus === 'LOCKED') {
+      if (!order.trackingNumber) {
+        order.trackingNumber = `MOCK-${order._id.toString().slice(-6).toUpperCase()}-${Date.now()
+          .toString()
+          .slice(-4)}`;
+      }
+      order.transitionEscrow(
+        'SHIPPED',
+        adminActor,
+        'Admin bypassed courier dispatch for webhook simulation.'
+      );
+    }
+
     const label = PATHAO_STATUS_LABELS[status] || status;
     order.courierStatus = label;
     order.courierStatusHistory.push({ status: label, timestamp: new Date() });
 
     // If simulating Delivered, do the full escrow transition
+    let transitionedToDelivered = false;
     if (status === 'Delivered' && order.escrowStatus === 'SHIPPED') {
       const releaseDate = new Date();
       releaseDate.setHours(releaseDate.getHours() + 24); // 24-hour window
-      const adminActor = { _id: req.user._id, role: 'admin' };
-      order.transitionEscrow('DELIVERED', adminActor, `Admin simulated Pathao status: ${status}`);
+      order.transitionEscrow('DELIVERED', adminActor, `Admin simulated courier status: ${label}`);
       order.escrowReleaseDate = releaseDate;
+      transitionedToDelivered = true;
     }
 
     await order.save();
 
+    if (transitionedToDelivered) {
+      OrderService.notifyOrderDelivered(order._id, req.get('origin'));
+    }
+
+    const populated = await Order.findById(order._id)
+      .populate('buyer', 'name email')
+      .populate('seller', 'name email sellerProfile.shopName');
+
     return res.status(200).json({
       status: 'success',
-      message: `Simulated Pathao status: "${label}"`,
-      data: { courierStatus: order.courierStatus, escrowStatus: order.escrowStatus },
+      message: `Courier status updated to "${label}"`,
+      data: {
+        order: populated,
+        courierStatus: order.courierStatus,
+        escrowStatus: order.escrowStatus,
+        trackingNumber: order.trackingNumber,
+      },
     });
   } catch (err) {
     next(err);
@@ -806,6 +853,7 @@ const updateSettings = async (req, res, next) => {
 
 // Keep old simulateDelivery as an alias for backward compat
 const simulateDelivery = (req, res, next) => {
+  req.body = req.body || {};
   req.body.status = 'Delivered';
   return simulateStatus(req, res, next);
 };

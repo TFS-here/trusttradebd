@@ -1,129 +1,111 @@
-import { Mail } from 'lucide-react';
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
+import { ArrowLeft, CheckCircle2, Mail, ShoppingBag, Store } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import LogoIcon from '../../components/brand/LogoIcon';
+import Button from '../../components/ui/Button';
+import OtpInput from '../../components/ui/OtpInput';
 
-// ── Lifted outside to prevent focus loss ─────────────────────────
-const RoleCard = ({ value, selectedRole, onSelect, title, description, icon }) => (
-  <motion.button type="button" whileTap={{ scale: 0.98 }}
-    onClick={() => onSelect(value)}
-    className={`w-full text-left p-5 rounded-2xl border transition-all duration-200
-                ${selectedRole === value
-                  ? 'border-violet-500/60 bg-violet-500/10 shadow-glow-violet/30'
-                  : 'border-white/8 bg-white/3 hover:border-violet-500/30 hover:bg-violet-500/5'}`}>
-    <div className="text-3xl mb-3">{icon}</div>
-    <h3 className="font-bold text-zinc-100">{title}</h3>
-    <p className="text-sm text-zinc-500 mt-1">{description}</p>
-  </motion.button>
-);
+const RoleCard = ({ value, selectedRole, onSelect, title, description, Icon }) => {
+  const active = selectedRole === value;
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(value)}
+      className={`w-full text-left p-5 rounded-md border transition-colors duration-150 flex items-start gap-4 ${
+        active
+          ? 'border-brand-light-500 dark:border-brand-500 bg-canvas-light dark:bg-surface-raised'
+          : 'border-border-light dark:border-border bg-surface-light dark:bg-surface hover:border-brand-400'
+      }`}
+    >
+      <div className="w-9 h-9 rounded-sm border border-border-hairline-light dark:border-border-hairline flex items-center justify-center shrink-0 mt-0.5">
+        <Icon
+          aria-hidden="true"
+          strokeWidth={1.5}
+          className="w-[18px] h-[18px] text-ink-secondary-light dark:text-ink-secondary"
+        />
+      </div>
+      <div>
+        <h2 className="text-[16px] font-semibold text-ink-primary-light dark:text-ink-primary">
+          {title}
+        </h2>
+        <p className="text-[13px]/[1.5] text-ink-secondary-light dark:text-ink-secondary mt-1">
+          {description}
+        </p>
+      </div>
+    </button>
+  );
+};
 
-const Field = ({ label, name, type = 'text', placeholder, optional, form, errors, setForm }) => (
-  <div>
-    <label className="block text-sm font-medium text-zinc-300 mb-1.5">
-      {label}{optional && <span className="text-zinc-600 font-normal ml-1">(optional)</span>}
-    </label>
-    {type === 'textarea' ? (
-      <textarea rows={3} placeholder={placeholder} value={form[name]}
-        onChange={e => setForm(f => ({ ...f, [name]: e.target.value }))}
-        className={`input resize-none ${errors[name] ? 'border-rose-500/50 focus:ring-rose-500/20' : ''}`} />
-    ) : (
-      <input type={type} placeholder={placeholder} value={form[name]}
-        onChange={e => setForm(f => ({ ...f, [name]: e.target.value }))}
-        autoComplete={name === 'email' ? 'email' : name === 'password' ? 'new-password' : 'off'}
-        className={`input ${errors[name] ? 'border-rose-500/50 focus:ring-rose-500/20' : ''}`} />
-    )}
-    {errors[name] && <p className="text-xs text-rose-400 mt-1">{errors[name]}</p>}
-  </div>
-);
-
-// ── OTP Input Component ───────────────────────────────────────────
-const OtpInput = ({ value, onChange, disabled }) => {
-  const inputRefs = useRef([]);
-  const digits = value.split('');
-
-  const handleKeyDown = (e, idx) => {
-    if (e.key === 'Backspace') {
-      e.preventDefault();
-      if (digits[idx]) {
-        const next = [...digits];
-        next[idx] = '';
-        onChange(next.join(''));
-      } else if (idx > 0) {
-        inputRefs.current[idx - 1]?.focus();
-        const next = [...digits];
-        next[idx - 1] = '';
-        onChange(next.join(''));
-      }
-    } else if (e.key === 'ArrowLeft' && idx > 0) {
-      inputRefs.current[idx - 1]?.focus();
-    } else if (e.key === 'ArrowRight' && idx < 5) {
-      inputRefs.current[idx + 1]?.focus();
-    }
-  };
-
-  const handleChange = (e, idx) => {
-    const val = e.target.value.replace(/\D/g, '').slice(-1);
-    const next = [...Array(6)].map((_, i) => digits[i] || '');
-    next[idx] = val;
-    onChange(next.join(''));
-    if (val && idx < 5) {
-      inputRefs.current[idx + 1]?.focus();
-    }
-  };
-
-  const handlePaste = (e) => {
-    e.preventDefault();
-    const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
-    onChange(pasted.padEnd(6, '').slice(0, 6));
-    const focusIdx = Math.min(pasted.length, 5);
-    inputRefs.current[focusIdx]?.focus();
-  };
+const Field = ({ label, name, type = 'text', placeholder, optional, form, errors, setForm }) => {
+  const id = `reg-${name}`;
+  const hasError = Boolean(errors[name]);
+  const cls = `w-full rounded-sm px-3.5 py-2.5 text-[15px] bg-surface-light dark:bg-surface-raised border text-ink-primary-light dark:text-ink-primary placeholder:text-ink-tertiary-light dark:placeholder:text-ink-tertiary focus:outline-none transition-colors duration-150 ${
+    hasError
+      ? 'border-status-hold-light dark:border-status-hold'
+      : 'border-border-light dark:border-border focus:border-brand-400'
+  }`;
 
   return (
-    <div className="flex gap-3 justify-center">
-      {[...Array(6)].map((_, idx) => (
-        <motion.input
-          key={idx}
-          ref={el => (inputRefs.current[idx] = el)}
-          type="text"
-          inputMode="numeric"
-          maxLength={1}
-          value={digits[idx] || ''}
-          disabled={disabled}
-          onChange={e => handleChange(e, idx)}
-          onKeyDown={e => handleKeyDown(e, idx)}
-          onPaste={handlePaste}
-          onFocus={e => e.target.select()}
-          whileFocus={{ scale: 1.05 }}
-          className={`w-12 h-14 text-center text-2xl font-bold rounded-xl border transition-all duration-150 outline-none
-            bg-white/5 text-white caret-violet-400
-            ${digits[idx]
-              ? 'border-violet-500/70 bg-violet-500/10 shadow-[0_0_12px_rgba(139,92,246,0.25)]'
-              : 'border-white/12 hover:border-white/20 focus:border-violet-500/60 focus:bg-violet-500/5'
-            }
-            ${disabled ? 'opacity-50 cursor-not-allowed' : ''}
-          `}
+    <div>
+      <label
+        htmlFor={id}
+        className="block text-[13px]/[1.5] font-medium text-ink-secondary-light dark:text-ink-secondary mb-1.5"
+      >
+        {label}
+        {optional && (
+          <span className="text-ink-tertiary-light dark:text-ink-tertiary font-normal ml-1.5">
+            (optional)
+          </span>
+        )}
+      </label>
+      {type === 'textarea' ? (
+        <textarea
+          id={id}
+          rows={3}
+          placeholder={placeholder}
+          value={form[name]}
+          onChange={(e) => setForm((f) => ({ ...f, [name]: e.target.value }))}
+          className={`${cls} resize-none`}
         />
-      ))}
+      ) : (
+        <input
+          id={id}
+          type={type}
+          placeholder={placeholder}
+          value={form[name]}
+          onChange={(e) => setForm((f) => ({ ...f, [name]: e.target.value }))}
+          autoComplete={name === 'email' ? 'email' : name === 'password' ? 'new-password' : 'off'}
+          className={cls}
+        />
+      )}
+      {hasError && (
+        <p className="mt-1.5 text-[13px] text-status-hold-light dark:text-[#D17B84]">
+          {errors[name]}
+        </p>
+      )}
     </div>
   );
 };
 
-// ── Main Component ────────────────────────────────────────────────
 const RegisterPage = () => {
   const { register, verifyEmail, resendOtp } = useAuth();
   const navigate = useNavigate();
 
   const [step, setStep] = useState(1);
   const [role, setRole] = useState('');
-  const [form, setForm] = useState({ name: '', email: '', password: '', confirmPassword: '', shopName: '', shopDescription: '' });
+  const [form, setForm] = useState({
+    name: '',
+    email: '',
+    password: '',
+    confirmPassword: '',
+    shopName: '',
+    shopDescription: '',
+  });
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(false);
   const [apiError, setApiError] = useState('');
 
-  // Step 3 — OTP state
   const [pendingEmail, setPendingEmail] = useState('');
   const [otp, setOtp] = useState('');
   const [otpError, setOtpError] = useState('');
@@ -131,21 +113,31 @@ const RegisterPage = () => {
   const [verifying, setVerifying] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
 
-  // Countdown timer for resend
   useEffect(() => {
-    if (resendCooldown <= 0) return;
-    const timer = setTimeout(() => setResendCooldown(c => c - 1), 1000);
+    if (resendCooldown <= 0) return undefined;
+    const timer = setTimeout(() => setResendCooldown((c) => c - 1), 1000);
     return () => clearTimeout(timer);
   }, [resendCooldown]);
 
   const validate = () => {
     const e = {};
-    if (!form.name.trim() || form.name.trim().length < 2) e.name = 'Name must be at least 2 characters.';
-    if (!form.email || !/\S+@\S+\.\S+/.test(form.email)) e.email = 'Valid email is required.';
-    if (!form.password || form.password.length < 8) e.password = 'Password must be at least 8 characters.';
-    if (!/(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/.test(form.password)) e.password = 'Must contain uppercase, lowercase, and a number.';
-    if (form.password !== form.confirmPassword) e.confirmPassword = 'Passwords do not match.';
-    if (role === 'seller' && !form.shopName.trim()) e.shopName = 'Shop name is required.';
+    if (!form.name.trim() || form.name.trim().length < 2) {
+      e.name = 'Name must be at least 2 characters';
+    }
+    if (!form.email || !/\S+@\S+\.\S+/.test(form.email)) {
+      e.email = 'Enter a valid email address';
+    }
+    if (!form.password || form.password.length < 8) {
+      e.password = 'Password needs at least 8 characters';
+    } else if (!/(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/.test(form.password)) {
+      e.password = 'Include uppercase, lowercase, and at least one number';
+    }
+    if (form.password !== form.confirmPassword) {
+      e.confirmPassword = 'Passwords do not match';
+    }
+    if (role === 'seller' && !form.shopName.trim()) {
+      e.shopName = 'Shop name is required for sellers';
+    }
     setErrors(e);
     return Object.keys(e).length === 0;
   };
@@ -153,21 +145,24 @@ const RegisterPage = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!validate()) return;
-    setLoading(true); setApiError('');
+    setLoading(true);
+    setApiError('');
     try {
       const res = await register({
         name: form.name.trim(),
         email: form.email.trim(),
         password: form.password,
         role,
-        ...(role === 'seller' && { shopName: form.shopName.trim(), shopDescription: form.shopDescription.trim() }),
+        ...(role === 'seller' && {
+          shopName: form.shopName.trim(),
+          shopDescription: form.shopDescription.trim(),
+        }),
       });
-      // status === 'pending' — go to OTP step
       setPendingEmail(res.data.email);
       setResendCooldown(60);
       setStep(3);
     } catch (err) {
-      setApiError(err.response?.data?.message || 'Registration failed. Please try again.');
+      setApiError(err.response?.data?.message || 'Registration failed. Try again.');
     } finally {
       setLoading(false);
     }
@@ -175,16 +170,21 @@ const RegisterPage = () => {
 
   const handleVerify = async (e) => {
     e.preventDefault();
-    if (otp.length < 6) { setOtpError('Please enter the full 6-digit code.'); return; }
-    setVerifying(true); setOtpError(''); setOtpSuccess('');
+    if (otp.length < 6) {
+      setOtpError('Enter the full 6-digit verification code');
+      return;
+    }
+    setVerifying(true);
+    setOtpError('');
+    setOtpSuccess('');
     try {
       const user = await verifyEmail(pendingEmail, otp);
-      setOtpSuccess('Email verified! Redirecting…');
+      setOtpSuccess('Email verified. Redirecting to your account.');
       setTimeout(() => {
         navigate(user.role === 'seller' ? '/seller/products' : '/', { replace: true });
-      }, 800);
+      }, 700);
     } catch (err) {
-      setOtpError(err.response?.data?.message || 'Invalid code. Please try again.');
+      setOtpError(err.response?.data?.message || 'Invalid or expired code');
       setOtp('');
     } finally {
       setVerifying(false);
@@ -193,237 +193,244 @@ const RegisterPage = () => {
 
   const handleResend = useCallback(async () => {
     if (resendCooldown > 0) return;
-    setOtpError(''); setOtpSuccess('');
+    setOtpError('');
+    setOtpSuccess('');
     try {
       await resendOtp(pendingEmail);
-      setOtpSuccess('New code sent! Check your email.');
+      setOtpSuccess('A new verification code was sent to your inbox');
       setResendCooldown(60);
       setOtp('');
     } catch (err) {
-      setOtpError(err.response?.data?.message || 'Could not resend. Please try again.');
+      setOtpError(err.response?.data?.message || 'Could not resend verification code');
     }
   }, [resendCooldown, pendingEmail, resendOtp]);
 
   const fp = { form, errors, setForm };
 
   return (
-    <div className="min-h-screen bg-surface-0 flex items-center justify-center px-4 py-8 relative overflow-hidden">
-      <div className="absolute top-1/4 right-1/4 w-96 h-96 bg-violet-600/8 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute bottom-1/3 left-1/4 w-64 h-64 bg-emerald-500/6 rounded-full blur-3xl pointer-events-none" />
-
-      <motion.div initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4 }} className="w-full max-w-md relative z-10">
-
-        <div className="text-center mb-8">
-          <Link to="/" className="inline-flex items-center gap-3 mb-6 group">
-            <LogoIcon size="lg" />
-            <div className="flex flex-col items-start leading-none">
-              <span className="font-extrabold text-2xl tracking-tight text-white">TrustTrade</span>
-              <span className="text-[10px] font-bold tracking-[0.25em] uppercase text-amber-400/80">Bangladesh</span>
-            </div>
+    <div className="min-h-screen bg-canvas-light dark:bg-canvas flex items-center justify-center px-4 py-10">
+      <div className="w-full max-w-md space-y-6">
+        <div className="space-y-2">
+          <Link to="/" className="inline-flex items-center gap-2 mb-3">
+            <LogoIcon size="md" />
+            <span className="font-semibold text-[16px] tracking-tight text-ink-primary-light dark:text-ink-primary">
+              TrustTrade BD
+            </span>
           </Link>
-          <h1 className="text-2xl font-bold text-white">Create your account</h1>
-          <p className="text-zinc-500 mt-1 text-sm">Trade safely with escrow protection</p>
+          <h1 className="text-[32px]/[1.2] font-semibold tracking-[-0.01em] text-ink-primary-light dark:text-ink-primary">
+            Create account
+          </h1>
+          <p className="font-mono tabular-nums text-[13px] text-ink-tertiary-light dark:text-ink-tertiary">
+            Step {step} of 3
+          </p>
         </div>
 
-        {/* Step indicator */}
-        <div className="flex items-center gap-2 justify-center mb-6">
-          {[1, 2, 3].map((s) => (
-            <div key={s} className="flex items-center gap-2">
-              <motion.div
-                animate={{
-                  background: step >= s ? 'linear-gradient(135deg,#7c3aed,#6d28d9)' : 'rgba(255,255,255,0.06)',
-                  scale: step === s ? 1.15 : 1,
-                }}
-                className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold text-white shadow"
+        {/* Step 1: Role */}
+        {step === 1 && (
+          <div className="bg-surface-light dark:bg-surface border border-border-light dark:border-border rounded-md p-6 space-y-4">
+            <p className="text-[14px] font-medium text-ink-secondary-light dark:text-ink-secondary">
+              Select how you plan to use TrustTrade BD
+            </p>
+            <RoleCard
+              value="buyer"
+              selectedRole={role}
+              onSelect={(v) => {
+                setRole(v);
+                setStep(2);
+              }}
+              title="Shop as a buyer"
+              Icon={ShoppingBag}
+              description="Browse products, lock payments in escrow, and verify parcels before release."
+            />
+            <RoleCard
+              value="seller"
+              selectedRole={role}
+              onSelect={(v) => {
+                setRole(v);
+                setStep(2);
+              }}
+              title="Sell as a merchant"
+              Icon={Store}
+              description="List products, ship through supported couriers, and receive automatic escrow payouts."
+            />
+            <p className="pt-3 border-t border-border-hairline-light dark:border-border-hairline text-center text-[13px] text-ink-secondary-light dark:text-ink-secondary">
+              Already registered?{' '}
+              <Link
+                to="/login"
+                className="text-brand-light-500 dark:text-brand-400 font-medium hover:underline"
               >
-                {step > s ? (
-                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={3} viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                  </svg>
-                ) : s}
-              </motion.div>
-              {s < 3 && <div className={`w-8 h-0.5 rounded-full transition-all duration-500 ${step > s ? 'bg-violet-500' : 'bg-white/8'}`} />}
-            </div>
-          ))}
-        </div>
+                Sign in
+              </Link>
+            </p>
+          </div>
+        )}
 
-        <AnimatePresence mode="wait">
-
-          {/* ── Step 1: Choose Role ────────────────────────────────────── */}
-          {step === 1 && (
-            <motion.div key="step1" initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -20 }} className="card-glass rounded-2xl p-6 space-y-4">
-              <p className="text-sm font-medium text-zinc-400 text-center">I want to…</p>
-              <RoleCard value="buyer" selectedRole={role} onSelect={v => { setRole(v); setStep(2); }}
-                title="Shop as a Buyer" icon=""
-                description="Browse products, order securely, and pay only when you receive your items." />
-              <RoleCard value="seller" selectedRole={role} onSelect={v => { setRole(v); setStep(2); }}
-                title="Sell as a Seller" icon=""
-                description="List products, manage orders, and get paid safely through escrow." />
-              <p className="text-center text-sm text-zinc-600 pt-2">
-                Already have an account?{' '}
-                <Link to="/login" className="text-violet-400 hover:text-violet-300 font-medium transition-colors">Sign in</Link>
-              </p>
-            </motion.div>
-          )}
-
-          {/* ── Step 2: Registration Form ──────────────────────────────── */}
-          {step === 2 && (
-            <motion.div key="step2" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -20 }} className="card-glass rounded-2xl p-8">
-              <div className="flex items-center gap-3 mb-6">
-                <button onClick={() => setStep(1)} className="text-zinc-600 hover:text-zinc-300 transition-colors">
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
-                  </svg>
-                </button>
-                <span className="text-sm text-zinc-500">
-                  Signing up as a <span className="font-semibold text-violet-400 capitalize">{role}</span>
+        {/* Step 2: Details */}
+        {step === 2 && (
+          <div className="bg-surface-light dark:bg-surface border border-border-light dark:border-border rounded-md p-6 space-y-5">
+            <div className="flex items-center gap-3 pb-3 border-b border-border-hairline-light dark:border-border-hairline">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setStep(1)}
+                aria-label="Back to role selection"
+                className="px-1.5"
+              >
+                <ArrowLeft aria-hidden="true" className="w-4 h-4" strokeWidth={1.5} />
+              </Button>
+              <span className="text-[13px] text-ink-secondary-light dark:text-ink-secondary">
+                Account role:{' '}
+                <span className="font-semibold text-ink-primary-light dark:text-ink-primary capitalize">
+                  {role}
                 </span>
-              </div>
+              </span>
+            </div>
 
-              <form onSubmit={handleSubmit} className="space-y-4">
-                <Field label="Full name" name="name" placeholder="Rahim Uddin" {...fp} />
-                <Field label="Email" name="email" type="email" placeholder="rahim@example.com" {...fp} />
-                <Field label="Password" name="password" type="password" placeholder="Min. 8 characters" {...fp} />
-                <Field label="Confirm password" name="confirmPassword" type="password" placeholder="Repeat password" {...fp} />
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <Field label="Full name" name="name" placeholder="Rahim Uddin" {...fp} />
+              <Field label="Email" name="email" type="email" placeholder="rahim@example.com" {...fp} />
+              <Field label="Password" name="password" type="password" placeholder="At least 8 characters" {...fp} />
+              <Field
+                label="Confirm password"
+                name="confirmPassword"
+                type="password"
+                placeholder="Repeat password"
+                {...fp}
+              />
 
-                {role === 'seller' && (
-                  <>
-                    <div className="glow-divider my-2" />
-                    <p className="text-xs font-bold uppercase tracking-widest text-violet-400">Shop details</p>
-                    <Field label="Shop name" name="shopName" placeholder="Rahim's Electronics" {...fp} />
-                    <Field label="Shop description" name="shopDescription" type="textarea" placeholder="What do you sell?" optional {...fp} />
-                  </>
-                )}
-
-                {apiError && (
-                  <div className="bg-rose-500/10 border border-rose-500/20 text-rose-400 rounded-xl px-4 py-3 text-sm">
-                    {apiError}
-                  </div>
-                )}
-
-                <button type="submit" disabled={loading} className="btn-primary w-full py-3 mt-2">
-                  {loading ? (
-                    <span className="flex items-center justify-center gap-2">
-                      <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
-                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
-                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
-                      </svg>
-                      Creating account…
-                    </span>
-                  ) : 'Create account'}
-                </button>
-              </form>
-
-              <p className="mt-6 text-center text-sm text-zinc-600">
-                Already have an account?{' '}
-                <Link to="/login" className="text-violet-400 hover:text-violet-300 font-medium transition-colors">Sign in</Link>
-              </p>
-            </motion.div>
-          )}
-
-          {/* ── Step 3: Email Verification OTP ────────────────────────── */}
-          {step === 3 && (
-            <motion.div key="step3" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: 20 }} className="card-glass rounded-2xl p-8">
-
-              {/* Icon */}
-              <div className="flex justify-center mb-6">
-                <motion.div
-                  initial={{ scale: 0 }} animate={{ scale: 1 }}
-                  transition={{ type: 'spring', stiffness: 200, damping: 15 }}
-                  className="w-16 h-16 rounded-2xl bg-violet-500/15 border border-violet-500/30 flex items-center justify-center text-3xl shadow-[0_0_24px_rgba(139,92,246,0.2)]"
-                >
-                  <Mail className="inline w-5 h-5 mr-1 align-text-bottom" />
-                </motion.div>
-              </div>
-
-              <h2 className="text-xl font-bold text-white text-center mb-1">Check your email</h2>
-              <p className="text-sm text-zinc-500 text-center mb-6">
-                We sent a 6-digit code to{' '}
-                <span className="text-violet-400 font-medium break-all">{pendingEmail}</span>
-              </p>
-
-              <form onSubmit={handleVerify} className="space-y-6">
-                {/* OTP digit boxes */}
-                <div>
-                  <OtpInput value={otp} onChange={setOtp} disabled={verifying || !!otpSuccess} />
-                  <p className="text-xs text-zinc-600 text-center mt-3">Expires in 10 minutes · Check spam if not received</p>
+              {role === 'seller' && (
+                <div className="pt-4 border-t border-border-hairline-light dark:border-border-hairline space-y-4">
+                  <h2 className="text-[14px] font-semibold text-ink-primary-light dark:text-ink-primary">
+                    Shop details
+                  </h2>
+                  <Field label="Shop name" name="shopName" placeholder="Rahim's Electronics" {...fp} />
+                  <Field
+                    label="Shop description"
+                    name="shopDescription"
+                    type="textarea"
+                    placeholder="What products do you sell"
+                    optional
+                    {...fp}
+                  />
                 </div>
+              )}
 
-                {/* Error */}
-                <AnimatePresence>
-                  {otpError && (
-                    <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-                      className="flex items-center gap-2 bg-rose-500/10 border border-rose-500/20 text-rose-400 rounded-xl px-4 py-3 text-sm">
-                      <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z"/>
-                      </svg>
-                      {otpError}
-                    </motion.div>
-                  )}
-                </AnimatePresence>
+              {apiError && (
+                <p
+                  role="alert"
+                  className="text-[13px] text-status-hold-light dark:text-[#D17B84] border border-status-hold-light dark:border-status-hold rounded-sm px-3.5 py-2.5"
+                >
+                  {apiError}
+                </p>
+              )}
 
-                {/* Success */}
-                <AnimatePresence>
-                  {otpSuccess && (
-                    <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-                      className="flex items-center gap-2 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 rounded-xl px-4 py-3 text-sm">
-                      <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
-                      </svg>
-                      {otpSuccess}
-                    </motion.div>
-                  )}
-                </AnimatePresence>
+              <Button type="submit" variant="primary" loading={loading} className="w-full py-2.5">
+                {loading ? 'Creating account' : 'Create account'}
+              </Button>
+            </form>
 
-                {/* Verify Button */}
-                <button type="submit"
-                  disabled={verifying || otp.length < 6 || !!otpSuccess}
-                  className="btn-primary w-full py-3 disabled:opacity-50 disabled:cursor-not-allowed">
-                  {verifying ? (
-                    <span className="flex items-center justify-center gap-2">
-                      <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
-                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
-                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
-                      </svg>
-                      Verifying…
-                    </span>
-                  ) : ' Verify email'}
-                </button>
-              </form>
+            <p className="pt-3 border-t border-border-hairline-light dark:border-border-hairline text-center text-[13px] text-ink-secondary-light dark:text-ink-secondary">
+              Already registered?{' '}
+              <Link
+                to="/login"
+                className="text-brand-light-500 dark:text-brand-400 font-medium hover:underline"
+              >
+                Sign in
+              </Link>
+            </p>
+          </div>
+        )}
 
-              {/* Resend */}
-              <div className="mt-5 text-center">
-                <p className="text-sm text-zinc-600">
-                  Didn't receive it?{' '}
-                  <button
-                    onClick={handleResend}
-                    disabled={resendCooldown > 0}
-                    className={`font-medium transition-colors ${
-                      resendCooldown > 0
-                        ? 'text-zinc-600 cursor-not-allowed'
-                        : 'text-violet-400 hover:text-violet-300 cursor-pointer'
-                    }`}
-                  >
-                    {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend code'}
-                  </button>
+        {/* Step 3: OTP */}
+        {step === 3 && (
+          <div className="bg-surface-light dark:bg-surface border border-border-light dark:border-border rounded-md p-6 space-y-5">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-sm border border-border-hairline-light dark:border-border-hairline flex items-center justify-center shrink-0">
+                <Mail
+                  aria-hidden="true"
+                  strokeWidth={1.5}
+                  className="w-[18px] h-[18px] text-brand-light-500 dark:text-brand-400"
+                />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-[18px]/[1.4] font-semibold text-ink-primary-light dark:text-ink-primary">
+                  Verify your email
+                </h2>
+                <p className="text-[13px]/[1.5] text-ink-secondary-light dark:text-ink-secondary mt-0.5 break-all">
+                  Enter the 6-digit code sent to {pendingEmail}
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleVerify} className="space-y-5">
+              <div>
+                <OtpInput value={otp} onChange={setOtp} disabled={verifying || Boolean(otpSuccess)} />
+                <p className="font-mono tabular-nums text-[12px] text-ink-tertiary-light dark:text-ink-tertiary text-center mt-3">
+                  Expires in 10 minutes
                 </p>
               </div>
 
-              {/* Back link */}
-              <div className="mt-4 text-center">
-                <button onClick={() => { setStep(2); setOtp(''); setOtpError(''); setOtpSuccess(''); }}
-                  className="text-xs text-zinc-700 hover:text-zinc-400 transition-colors">
-                  ← Back to registration
-                </button>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </motion.div>
+              {otpError && (
+                <p
+                  role="alert"
+                  className="text-[13px] text-status-hold-light dark:text-[#D17B84] border border-status-hold-light dark:border-status-hold rounded-sm px-3.5 py-2.5"
+                >
+                  {otpError}
+                </p>
+              )}
+
+              {otpSuccess && (
+                <div className="flex items-center gap-2 border border-brand-light-500/40 dark:border-brand-500/40 rounded-sm px-3.5 py-2.5 text-[13px] text-ink-primary-light dark:text-ink-primary">
+                  <CheckCircle2
+                    aria-hidden="true"
+                    className="w-4 h-4 text-brand-light-500 dark:text-brand-400 shrink-0"
+                    strokeWidth={1.5}
+                  />
+                  <span>{otpSuccess}</span>
+                </div>
+              )}
+
+              <Button
+                type="submit"
+                variant="primary"
+                loading={verifying}
+                disabled={verifying || otp.length < 6 || Boolean(otpSuccess)}
+                className="w-full py-2.5"
+              >
+                {verifying ? 'Verifying' : 'Verify email'}
+              </Button>
+            </form>
+
+            <div className="pt-4 border-t border-border-hairline-light dark:border-border-hairline flex items-center justify-between gap-2 text-[13px]">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="px-0"
+                onClick={() => {
+                  setStep(2);
+                  setOtp('');
+                  setOtpError('');
+                  setOtpSuccess('');
+                }}
+              >
+                Back to details
+              </Button>
+              <button
+                type="button"
+                onClick={handleResend}
+                disabled={resendCooldown > 0}
+                className={`font-mono tabular-nums font-medium ${
+                  resendCooldown > 0
+                    ? 'text-ink-tertiary-light dark:text-ink-tertiary cursor-not-allowed'
+                    : 'text-brand-light-500 dark:text-brand-400 hover:underline'
+                }`}
+              >
+                {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend code'}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 };

@@ -1,32 +1,63 @@
-import { ShoppingCart, ShieldCheck } from 'lucide-react';
+import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
+import { Minus, Plus, ShieldCheck, ShoppingCart, X } from 'lucide-react';
 import { useCart } from '../../context/CartContext';
+import Button from '../ui/Button';
 
 const CartItem = ({ item }) => {
   const { updateQuantity, removeItem } = useCart();
+
   return (
-    <div className="flex gap-3 py-4 border-b border-white/5 last:border-0">
-      <img src={item.image || '/placeholder-product.jpg'} alt={item.title}
-        className="w-16 h-16 rounded-xl object-cover bg-surface-3 shrink-0"
-        onError={e => { e.target.src = '/placeholder-product.jpg'; }} />
+    <div className="flex gap-3 py-4 border-b border-border-hairline-light dark:border-border-hairline last:border-0">
+      <img
+        src={item.image || '/placeholder-product.jpg'}
+        alt={item.title}
+        className="w-16 h-16 rounded-md object-cover bg-canvas-light dark:bg-surface border border-border-hairline-light dark:border-border-hairline shrink-0"
+        onError={(e) => {
+          e.target.src = '/placeholder-product.jpg';
+        }}
+      />
       <div className="flex-1 min-w-0">
-        <p className="text-sm font-semibold text-zinc-200 line-clamp-2 leading-snug">{item.title}</p>
-        <p className="text-sm font-bold text-violet-400 mt-1">৳{item.price.toLocaleString('en-BD')}</p>
-        <div className="flex items-center gap-2 mt-2">
-          <div className="flex items-center border border-white/10 rounded-lg overflow-hidden bg-surface-2">
-            <button onClick={() => updateQuantity(item._id, item.quantity - 1)}
-              className="w-7 h-7 flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/5 transition text-lg">−</button>
-            <span className="w-8 text-center text-sm font-semibold text-zinc-200">{item.quantity}</span>
-            <button onClick={() => updateQuantity(item._id, item.quantity + 1)}
+        <p className="text-[14px]/[1.4] font-medium text-ink-primary-light dark:text-ink-primary line-clamp-2">
+          {item.title}
+        </p>
+        <p className="text-[13px] font-mono tabular-nums text-ink-secondary-light dark:text-ink-secondary mt-1">
+          ৳{item.price.toLocaleString('en-BD')}
+        </p>
+        <div className="flex items-center gap-3 mt-2">
+          <div className="inline-flex items-center border border-border-light dark:border-border rounded-sm bg-surface-light dark:bg-surface">
+            <button
+              type="button"
+              onClick={() => updateQuantity(item._id, item.quantity - 1)}
+              aria-label={`Decrease quantity of ${item.title}`}
+              className="w-7 h-7 flex items-center justify-center text-ink-secondary-light dark:text-ink-secondary hover:text-ink-primary-light dark:hover:text-ink-primary transition-colors duration-150"
+            >
+              <Minus aria-hidden="true" className="w-3.5 h-3.5" strokeWidth={1.5} />
+            </button>
+            <span className="w-8 text-center font-mono tabular-nums text-[13px] font-medium text-ink-primary-light dark:text-ink-primary">
+              {item.quantity}
+            </span>
+            <button
+              type="button"
+              onClick={() => updateQuantity(item._id, item.quantity + 1)}
               disabled={item.quantity >= item.stock}
-              className="w-7 h-7 flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/5 disabled:opacity-30 transition text-lg">+</button>
+              aria-label={`Increase quantity of ${item.title}`}
+              className="w-7 h-7 flex items-center justify-center text-ink-secondary-light dark:text-ink-secondary hover:text-ink-primary-light dark:hover:text-ink-primary disabled:opacity-35 transition-colors duration-150"
+            >
+              <Plus aria-hidden="true" className="w-3.5 h-3.5" strokeWidth={1.5} />
+            </button>
           </div>
-          <button onClick={() => removeItem(item._id)}
-            className="text-xs text-zinc-600 hover:text-rose-400 transition">Remove</button>
+          <button
+            type="button"
+            onClick={() => removeItem(item._id)}
+            className="text-[13px] font-medium text-ink-tertiary-light dark:text-ink-tertiary hover:text-status-hold-light dark:hover:text-[#D17B84] transition-colors duration-150"
+          >
+            Remove
+          </button>
         </div>
       </div>
-      <p className="text-sm font-bold text-zinc-100 shrink-0 pt-0.5">
+      <p className="text-[14px] font-mono tabular-nums font-medium text-ink-primary-light dark:text-ink-primary shrink-0 pt-0.5">
         ৳{(item.price * item.quantity).toLocaleString('en-BD')}
       </p>
     </div>
@@ -37,37 +68,61 @@ const CartDrawer = ({ open, onClose }) => {
   const { items, totalItems, totalAmount, clearCart, sellerInfo } = useCart();
   const shopName = sellerInfo?.sellerProfile?.shopName || sellerInfo?.name || '';
 
+  useEffect(() => {
+    if (!open) return undefined;
+    const handleKey = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [open, onClose]);
+
   return (
     <AnimatePresence>
       {open && (
-        <>
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-40" onClick={onClose} />
+        <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label="Shopping cart">
           <motion.div
-            initial={{ x: '100%' }} animate={{ x: 0 }} exit={{ x: '100%' }}
-            transition={{ type: 'spring', stiffness: 280, damping: 28 }}
-            className="fixed right-0 top-0 h-full w-full max-w-sm z-50 flex flex-col
-                       border-l border-white/5"
-            style={{ background: 'linear-gradient(180deg, #111113 0%, #09090B 100%)' }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            onClick={onClose}
+            className="fixed inset-0 bg-canvas-light/70 dark:bg-canvas/70"
+          />
+
+          <motion.aside
+            initial={{ x: '100%' }}
+            animate={{ x: 0 }}
+            exit={{ x: '100%' }}
+            transition={{ duration: 0.2, ease: 'easeOut' }}
+            className="fixed right-0 top-0 h-full w-full max-w-[384px] flex flex-col bg-surface-light dark:bg-surface-raised border-l border-border-light dark:border-border rounded-l-lg shadow-overlay-light dark:shadow-overlay"
           >
             {/* Header */}
-            <div className="flex items-center justify-between px-5 py-4 border-b border-white/5">
+            <div className="flex items-start justify-between px-5 py-4 border-b border-border-hairline-light dark:border-border-hairline">
               <div>
-                <h2 className="font-bold text-zinc-100 text-lg flex items-center gap-2">
-                  Cart
+                <div className="flex items-center gap-2">
+                  <h2 className="text-[18px]/[1.4] font-semibold text-ink-primary-light dark:text-ink-primary">
+                    Cart
+                  </h2>
                   {totalItems > 0 && (
-                    <span className="text-xs font-bold text-white bg-violet-500 px-2 py-0.5 rounded-full">
-                      {totalItems}
+                    <span className="font-mono tabular-nums text-[12px] font-medium text-ink-secondary-light dark:text-ink-secondary">
+                      ({totalItems})
                     </span>
                   )}
-                </h2>
-                {shopName && <p className="text-xs text-zinc-600 mt-0.5">From {shopName}</p>}
+                </div>
+                {shopName && (
+                  <p className="text-[13px] text-ink-secondary-light dark:text-ink-secondary mt-0.5">
+                    From {shopName}
+                  </p>
+                )}
               </div>
-              <button onClick={onClose}
-                className="p-2 rounded-xl text-zinc-600 hover:text-zinc-200 hover:bg-white/5 transition">
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                </svg>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close cart"
+                className="p-1.5 -mr-1 rounded-md text-ink-secondary-light dark:text-ink-secondary hover:text-ink-primary-light dark:hover:text-ink-primary hover:bg-canvas-light dark:hover:bg-surface transition-colors duration-150"
+              >
+                <X aria-hidden="true" className="w-[18px] h-[18px]" strokeWidth={1.5} />
               </button>
             </div>
 
@@ -75,43 +130,71 @@ const CartDrawer = ({ open, onClose }) => {
             <div className="flex-1 overflow-y-auto px-5">
               {items.length === 0 ? (
                 <div className="flex flex-col items-center justify-center h-full text-center py-12 gap-4">
-                  <div className="w-16 h-16 rounded-2xl bg-surface-2 border border-white/5 flex items-center justify-center text-3xl"><ShoppingCart className="inline w-5 h-5 mr-1 align-text-bottom" /></div>
-                  <div>
-                    <p className="font-semibold text-zinc-300">Your cart is empty</p>
-                    <p className="text-sm text-zinc-600 mt-1">Add products to start shopping</p>
+                  <div className="w-12 h-12 rounded-md bg-canvas-light dark:bg-surface border border-border-light dark:border-border flex items-center justify-center">
+                    <ShoppingCart
+                      aria-hidden="true"
+                      className="w-5 h-5 text-ink-tertiary-light dark:text-ink-tertiary"
+                      strokeWidth={1.5}
+                    />
                   </div>
-                  <button onClick={onClose} className="text-sm text-violet-400 hover:text-violet-300 transition font-medium">
-                    Continue browsing →
-                  </button>
+                  <div>
+                    <p className="text-[15px] font-semibold text-ink-primary-light dark:text-ink-primary">
+                      Your cart is empty
+                    </p>
+                    <p className="text-[13px] text-ink-secondary-light dark:text-ink-secondary mt-1">
+                      Add items to begin an escrow-protected order
+                    </p>
+                  </div>
+                  <Button variant="secondary" size="sm" onClick={onClose}>
+                    Continue browsing
+                  </Button>
                 </div>
               ) : (
-                items.map(item => <CartItem key={item._id} item={item} />)
+                items.map((item) => <CartItem key={item._id} item={item} />)
               )}
             </div>
 
             {/* Footer */}
             {items.length > 0 && (
-              <div className="border-t border-white/5 px-5 py-5 space-y-3">
+              <div className="border-t border-border-hairline-light dark:border-border-hairline px-5 py-5 space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-sm text-zinc-500">Subtotal ({totalItems} item{totalItems !== 1 ? 's' : ''})</span>
-                  <span className="font-bold text-zinc-100 text-lg">৳{totalAmount.toLocaleString('en-BD')}</span>
+                  <span className="text-[13px] text-ink-secondary-light dark:text-ink-secondary">
+                    Subtotal ({totalItems} item{totalItems !== 1 ? 's' : ''})
+                  </span>
+                  <span className="font-mono tabular-nums font-semibold text-[18px] text-ink-primary-light dark:text-ink-primary">
+                    ৳{totalAmount.toLocaleString('en-BD')}
+                  </span>
                 </div>
-                <p className="text-xs text-emerald-400/80 flex items-center gap-1.5">
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  Payment held in escrow until you confirm delivery
+                <p className="text-[12px]/[1.4] text-ink-secondary-light dark:text-ink-secondary flex items-center gap-1.5">
+                  <ShieldCheck
+                    aria-hidden="true"
+                    className="w-4 h-4 text-brand-light-500 dark:text-brand-500 shrink-0"
+                    strokeWidth={1.5}
+                  />
+                  <span>Payment held in escrow until delivery is confirmed</span>
                 </p>
-                <Link to="/checkout" state={{ cartItems: items, totalAmount }} onClick={onClose}
-                  className="btn-primary w-full py-3 text-center block text-center">
-                  Proceed to Checkout
-                </Link>
-                <button onClick={clearCart}
-                  className="w-full text-xs text-zinc-700 hover:text-rose-400 transition py-1">
+                <Button
+                  as={Link}
+                  to="/checkout"
+                  state={{ cartItems: items, totalAmount }}
+                  onClick={onClose}
+                  variant="primary"
+                  className="w-full"
+                >
+                  Proceed to checkout
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={clearCart}
+                  className="w-full text-ink-tertiary-light dark:text-ink-tertiary hover:text-status-hold-light dark:hover:text-[#D17B84]"
+                >
                   Clear cart
-                </button>
+                </Button>
               </div>
             )}
-          </motion.div>
-        </>
+          </motion.aside>
+        </div>
       )}
     </AnimatePresence>
   );

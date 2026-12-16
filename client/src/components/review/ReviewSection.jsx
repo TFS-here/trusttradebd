@@ -1,183 +1,284 @@
 import { useState, useEffect, useCallback } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { CornerDownRight, Star, X } from 'lucide-react';
 import { reviewApi } from '../../api/reviewApi';
 import { useAuth } from '../../context/AuthContext';
 import StarRating from './StarRating';
+import Button from '../ui/Button';
+import Badge from '../ui/Badge';
+
+const getInitials = (name = '') => {
+  const parts = String(name).trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return 'U';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+};
+
+const ReviewerAvatar = ({ reviewer }) => {
+  const [failed, setFailed] = useState(false);
+
+  if (reviewer?.avatar && !failed) {
+    return (
+      <img
+        src={reviewer.avatar}
+        alt={reviewer.name || 'Reviewer'}
+        onError={() => setFailed(true)}
+        className="w-8 h-8 rounded-md object-cover border border-border-hairline-light dark:border-border-hairline shrink-0"
+      />
+    );
+  }
+
+  return (
+    <span
+      aria-hidden="true"
+      className="w-8 h-8 rounded-md bg-surface-light dark:bg-surface-raised border border-border-light dark:border-border text-[12px] font-semibold text-ink-primary-light dark:text-ink-primary flex items-center justify-center shrink-0"
+    >
+      {getInitials(reviewer?.name)}
+    </span>
+  );
+};
 
 const BreakdownBar = ({ star, count, total, active, onClick }) => {
   const pct = total > 0 ? (count / total) * 100 : 0;
   return (
-    <button onClick={onClick} className={`w-full flex items-center gap-2 group transition-opacity ${active === false ? 'opacity-40' : ''}`}>
-      <span className="text-xs text-zinc-600 w-3 shrink-0">{star}</span>
-      <svg className="w-3 h-3 text-amber-400 shrink-0" fill="currentColor" viewBox="0 0 20 20">
-        <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
-      </svg>
-      <div className="flex-1 bg-surface-3 rounded-full h-1.5 overflow-hidden">
-        <motion.div initial={{ width: 0 }} animate={{ width: `${pct}%` }}
-          transition={{ duration: 0.6, delay: (5 - star) * 0.05 }}
-          className="h-full bg-amber-400 rounded-full" />
+    <button
+      type="button"
+      onClick={onClick}
+      className={`w-full flex items-center gap-2.5 text-left transition-opacity duration-150 ${
+        active === false ? 'opacity-40' : ''
+      }`}
+    >
+      <span className="font-mono tabular-nums text-[12px] text-ink-secondary-light dark:text-ink-secondary w-3 shrink-0">
+        {star}
+      </span>
+      <Star aria-hidden="true" strokeWidth={1.5} className="w-3.5 h-3.5 text-seal-light dark:text-seal fill-current shrink-0" />
+      <div className="flex-1 bg-border-hairline-light dark:bg-border-hairline rounded-sm h-1.5 overflow-hidden">
+        <div className="h-full bg-seal-light dark:bg-seal rounded-sm" style={{ width: `${pct}%` }} />
       </div>
-      <span className="text-xs text-zinc-600 w-5 text-right shrink-0">{count}</span>
+      <span className="font-mono tabular-nums text-[12px] text-ink-tertiary-light dark:text-ink-tertiary w-7 text-right shrink-0">
+        {count}
+      </span>
     </button>
   );
 };
 
-const ReviewCard = ({ review, isSeller, onReplySubmitted }) => {
-  const [replyOpen, setReplyOpen]   = useState(false);
-  const [replyText, setReplyText]   = useState(review.sellerReply?.comment || '');
-  const [replyLoading, setLoading]  = useState(false);
-  const [replyError, setError]      = useState('');
-  const hasReply = !!review.sellerReply?.comment;
+const ReviewRow = ({ review, isSeller, onReplySubmitted }) => {
+  const [replyOpen, setReplyOpen] = useState(false);
+  const [replyText, setReplyText] = useState(review.sellerReply?.comment || '');
+  const [replyLoading, setLoading] = useState(false);
+  const [replyError, setError] = useState('');
+  const hasReply = Boolean(review.sellerReply?.comment);
 
   const handleReply = async (e) => {
     e.preventDefault();
-    if (!replyText.trim()) { setError('Reply cannot be empty.'); return; }
-    setLoading(true); setError('');
+    if (!replyText.trim()) {
+      setError('Reply cannot be empty');
+      return;
+    }
+    setLoading(true);
+    setError('');
     try {
       const { data } = await reviewApi.reply(review._id, replyText.trim());
       onReplySubmitted?.(review._id, data.data.review.sellerReply);
       setReplyOpen(false);
-    } catch (err) { setError(err.response?.data?.message || 'Failed to post reply.'); }
-    finally { setLoading(false); }
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to post reply');
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
-    <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}
-      className="py-5 border-b border-white/5 last:border-0">
-      <div className="flex items-start justify-between gap-4 mb-3">
-        <div className="flex items-center gap-3">
-          <img src={review.reviewer?.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(review.reviewer?.name||'U')}&background=7C3AED&color=fff&size=40`}
-            alt={review.reviewer?.name}
-            className="w-9 h-9 rounded-full object-cover ring-1 ring-violet-500/20 shrink-0" />
-          <div>
-            <p className="text-sm font-semibold text-zinc-200">{review.reviewer?.name}</p>
-            <p className="text-xs text-zinc-600">
-              {new Date(review.createdAt).toLocaleDateString('en-BD', { day:'numeric', month:'long', year:'numeric' })}
+    <div className="py-5">
+      <div className="flex items-start justify-between gap-4 mb-2.5">
+        <div className="flex items-center gap-3 min-w-0">
+          <ReviewerAvatar reviewer={review.reviewer} />
+          <div className="min-w-0">
+            <p className="text-[14px] font-semibold text-ink-primary-light dark:text-ink-primary truncate">
+              {review.reviewer?.name || 'Verified buyer'}
+            </p>
+            <p className="font-mono tabular-nums text-[12px] text-ink-tertiary-light dark:text-ink-tertiary">
+              {new Date(review.createdAt).toLocaleDateString('en-BD', {
+                day: '2-digit',
+                month: 'short',
+                year: 'numeric',
+              })}
             </p>
           </div>
         </div>
         <StarRating value={review.rating} readonly size="sm" />
       </div>
-      <p className="text-sm text-zinc-400 leading-relaxed">{review.comment}</p>
+
+      <p className="text-[15px]/[1.6] text-ink-secondary-light dark:text-ink-secondary pl-11">
+        {review.comment}
+      </p>
 
       {hasReply && (
-        <div className="mt-4 ml-4 pl-4 border-l-2 border-violet-500/20">
-          <div className="flex items-center gap-2 mb-1.5">
-            <span className="text-xs font-semibold text-violet-400 bg-violet-500/10 border border-violet-500/20 px-2 py-0.5 rounded-full">Seller</span>
-            <span className="text-xs text-zinc-600">
-              {new Date(review.sellerReply.repliedAt).toLocaleDateString('en-BD', { day:'numeric', month:'short' })}
+        <div className="mt-3 ml-11 pl-4 border-l-2 border-brand-light-500/40 dark:border-brand-500/40 space-y-1.5">
+          <div className="flex items-center gap-2.5">
+            <Badge variant="brand">Seller</Badge>
+            <span className="font-mono tabular-nums text-[12px] text-ink-tertiary-light dark:text-ink-tertiary">
+              {new Date(review.sellerReply.repliedAt).toLocaleDateString('en-BD', {
+                day: '2-digit',
+                month: 'short',
+                year: 'numeric',
+              })}
             </span>
           </div>
-          <p className="text-sm text-zinc-400">{review.sellerReply.comment}</p>
-          {isSeller && <button onClick={() => setReplyOpen(v => !v)} className="text-xs text-zinc-600 hover:text-violet-400 mt-1 transition">Edit reply</button>}
+          <p className="text-[14px]/[1.5] text-ink-secondary-light dark:text-ink-secondary">
+            {review.sellerReply.comment}
+          </p>
+          {isSeller && (
+            <Button variant="ghost" size="sm" onClick={() => setReplyOpen((v) => !v)} className="px-0 py-1">
+              Edit reply
+            </Button>
+          )}
         </div>
       )}
 
       {isSeller && !hasReply && !replyOpen && (
-        <button onClick={() => setReplyOpen(true)}
-          className="mt-3 text-xs font-medium text-violet-400 hover:text-violet-300 flex items-center gap-1 transition">
-          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" />
-          </svg>
-          Reply to this review
-        </button>
+        <div className="mt-2.5 pl-11">
+          <Button variant="ghost" size="sm" onClick={() => setReplyOpen(true)} className="px-2 py-1">
+            <CornerDownRight aria-hidden="true" className="w-3.5 h-3.5" strokeWidth={1.5} />
+            <span>Reply</span>
+          </Button>
+        </div>
       )}
 
-      <AnimatePresence>
-        {replyOpen && (
-          <motion.form initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }} onSubmit={handleReply}
-            className="overflow-hidden mt-3 ml-4 pl-4 border-l-2 border-violet-500/20 space-y-2">
-            <textarea autoFocus value={replyText} onChange={e => setReplyText(e.target.value.slice(0, 500))}
-              placeholder="Write a professional, helpful reply…" rows={3} className="input resize-none" />
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-zinc-600">{500 - replyText.length} chars left</span>
-              <div className="flex gap-2">
-                <button type="button" onClick={() => setReplyOpen(false)} className="btn-ghost text-xs px-3 py-1.5">Cancel</button>
-                <button type="submit" disabled={replyLoading} className="btn-primary text-xs px-3 py-1.5">
-                  {replyLoading ? 'Posting…' : hasReply ? 'Update' : 'Post reply'}
-                </button>
-              </div>
+      {replyOpen && (
+        <form onSubmit={handleReply} className="mt-3 ml-11 pl-4 border-l-2 border-border-light dark:border-border space-y-2.5">
+          <textarea
+            autoFocus
+            value={replyText}
+            onChange={(e) => setReplyText(e.target.value.slice(0, 500))}
+            placeholder="Write a helpful seller reply"
+            rows={3}
+            className="w-full rounded-sm px-3.5 py-2.5 text-[14px] bg-surface-light dark:bg-surface-raised border border-border-light dark:border-border text-ink-primary-light dark:text-ink-primary placeholder:text-ink-tertiary-light dark:placeholder:text-ink-tertiary focus:outline-none focus:border-brand-400 resize-none"
+          />
+          <div className="flex items-center justify-between gap-3">
+            <span className="font-mono tabular-nums text-[12px] text-ink-tertiary-light dark:text-ink-tertiary">
+              {500 - replyText.length} left
+            </span>
+            <div className="flex gap-2">
+              <Button variant="ghost" size="sm" onClick={() => setReplyOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" size="sm" loading={replyLoading}>
+                {hasReply ? 'Update reply' : 'Post reply'}
+              </Button>
             </div>
-            {replyError && <p className="text-xs text-rose-400">{replyError}</p>}
-          </motion.form>
-        )}
-      </AnimatePresence>
-
-      {!hasReply && !isSeller && (
-        <p className="text-xs text-zinc-700 mt-2 italic">Awaiting seller's answer…</p>
+          </div>
+          {replyError && (
+            <p className="text-[13px] text-status-hold-light dark:text-[#D17B84]">{replyError}</p>
+          )}
+        </form>
       )}
-    </motion.div>
+    </div>
   );
 };
 
 const ReviewSection = ({ productId, avgRating = 0, reviewCount = 0, sellerId }) => {
   const { user } = useAuth();
-  const isSeller = user && (user._id === sellerId || user.id === sellerId);
-  const [reviews, setReviews]       = useState([]);
-  const [breakdown, setBreakdown]   = useState({ 5:0, 4:0, 3:0, 2:0, 1:0 });
+  const isSeller = Boolean(user && (user._id === sellerId || user.id === sellerId));
+  const [reviews, setReviews] = useState([]);
+  const [breakdown, setBreakdown] = useState({ 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 });
   const [pagination, setPagination] = useState(null);
-  const [loading, setLoading]       = useState(true);
-  const [sort, setSort]             = useState('newest');
+  const [loading, setLoading] = useState(true);
+  const [sort, setSort] = useState('newest');
   const [starFilter, setStarFilter] = useState('');
-  const [page, setPage]             = useState(1);
+  const [page, setPage] = useState(1);
 
-  const fetch = useCallback(async () => {
+  const fetchReviews = useCallback(async () => {
     setLoading(true);
     try {
       const params = { page, limit: 8, sort };
       if (starFilter) params.stars = starFilter;
       const { data } = await reviewApi.getForProduct(productId, params);
-      setReviews(data.data.reviews); setBreakdown(data.data.ratingBreakdown); setPagination(data.data.pagination);
-    } finally { setLoading(false); }
+      setReviews(data.data.reviews);
+      setBreakdown(data.data.ratingBreakdown);
+      setPagination(data.data.pagination);
+    } finally {
+      setLoading(false);
+    }
   }, [productId, page, sort, starFilter]);
 
-  useEffect(() => { fetch(); }, [fetch]);
+  useEffect(() => {
+    fetchReviews();
+  }, [fetchReviews]);
 
   const handleReplySubmitted = (reviewId, newReply) => {
-    setReviews(p => p.map(r => r._id === reviewId ? { ...r, sellerReply: newReply } : r));
+    setReviews((p) => p.map((r) => (r._id === reviewId ? { ...r, sellerReply: newReply } : r)));
   };
 
-  if (reviewCount === 0) return (
-    <div className="py-8 text-center">
-      <p className="text-2xl mb-2"></p>
-      <p className="text-zinc-600 text-sm">No reviews yet. Be the first!</p>
-    </div>
-  );
+  if (reviewCount === 0) {
+    return (
+      <div className="py-8 border-y border-border-hairline-light dark:border-border-hairline text-center">
+        <p className="text-[14px] text-ink-secondary-light dark:text-ink-secondary">
+          No customer reviews yet
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
       {/* Summary */}
-      <div className="flex flex-col sm:flex-row gap-6 items-start">
-        <div className="text-center shrink-0">
-          <p className="text-6xl font-black text-zinc-100 leading-none">{avgRating.toFixed(1)}</p>
-          <div className="mt-2 flex justify-center"><StarRating value={avgRating} readonly size="sm" /></div>
-          <p className="text-xs text-zinc-600 mt-1">{reviewCount.toLocaleString()} review{reviewCount !== 1 ? 's' : ''}</p>
+      <div className="flex flex-col sm:flex-row gap-6 items-start sm:items-center py-2">
+        <div className="shrink-0">
+          <p className="font-mono tabular-nums text-[44px]/[1.1] font-semibold tracking-[-0.02em] text-ink-primary-light dark:text-ink-primary">
+            {avgRating.toFixed(1)}
+          </p>
+          <div className="mt-2">
+            <StarRating value={avgRating} readonly size="sm" />
+          </div>
+          <p className="font-mono tabular-nums text-[12px] text-ink-tertiary-light dark:text-ink-tertiary mt-1">
+            {reviewCount.toLocaleString('en-BD')} review{reviewCount !== 1 ? 's' : ''}
+          </p>
         </div>
-        <div className="flex-1 w-full space-y-2">
-          {[5,4,3,2,1].map(star => (
-            <BreakdownBar key={star} star={star} count={breakdown[star] || 0} total={reviewCount}
+
+        <div className="flex-1 w-full max-w-md space-y-2">
+          {[5, 4, 3, 2, 1].map((star) => (
+            <BreakdownBar
+              key={star}
+              star={star}
+              count={breakdown[star] || 0}
+              total={reviewCount}
               active={!starFilter || starFilter === String(star)}
-              onClick={() => { setStarFilter(starFilter === String(star) ? '' : String(star)); setPage(1); }} />
+              onClick={() => {
+                setStarFilter(starFilter === String(star) ? '' : String(star));
+                setPage(1);
+              }}
+            />
           ))}
         </div>
       </div>
 
-      {/* Controls */}
+      {/* Controls row */}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           {starFilter && (
-            <button onClick={() => { setStarFilter(''); setPage(1); }}
-              className="flex items-center gap-1 text-xs px-3 py-1.5 rounded-full bg-amber-400/10 border border-amber-400/20 text-amber-400 font-medium">
-               {starFilter} only
-              <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-              </svg>
+            <button
+              type="button"
+              onClick={() => {
+                setStarFilter('');
+                setPage(1);
+              }}
+              className="inline-flex items-center gap-1.5 text-[12px] font-medium px-2.5 py-1 rounded-sm border border-border-light dark:border-border text-ink-primary-light dark:text-ink-primary hover:bg-surface-light dark:hover:bg-surface-raised transition-colors duration-150"
+            >
+              <span className="font-mono tabular-nums">{starFilter} star only</span>
+              <X aria-hidden="true" className="w-3.5 h-3.5" strokeWidth={1.5} />
             </button>
           )}
         </div>
-        <select value={sort} onChange={e => { setSort(e.target.value); setPage(1); }}
-          className="bg-surface-3 border border-white/8 text-zinc-400 text-sm rounded-xl px-3 py-1.5 focus:outline-none focus:border-violet-500/40">
+
+        <select
+          value={sort}
+          onChange={(e) => {
+            setSort(e.target.value);
+            setPage(1);
+          }}
+          aria-label="Sort reviews"
+          className="rounded-sm px-3 py-1.5 text-[13px] font-medium bg-surface-light dark:bg-surface-raised border border-border-light dark:border-border text-ink-primary-light dark:text-ink-primary focus:outline-none focus:border-brand-400"
+        >
           <option value="newest">Newest first</option>
           <option value="oldest">Oldest first</option>
           <option value="highest">Highest rated</option>
@@ -185,33 +286,54 @@ const ReviewSection = ({ productId, avgRating = 0, reviewCount = 0, sellerId }) 
         </select>
       </div>
 
-      {/* Reviews */}
-      <div className="card rounded-2xl px-6">
+      {/* Level 0 Ledger Rows */}
+      <div className="divide-y divide-border-hairline-light dark:divide-border-hairline border-y border-border-hairline-light dark:border-border-hairline">
         {loading ? (
-          <div className="space-y-4 py-4 animate-pulse">
-            {[1,2,3].map(i => (
-              <div key={i} className="space-y-2 py-4 border-b border-white/5">
-                <div className="flex gap-3"><div className="w-9 h-9 rounded-full bg-surface-3" /><div className="flex-1 space-y-2"><div className="h-3 bg-surface-3 rounded w-1/4" /><div className="h-3 bg-surface-3 rounded w-1/3" /></div></div>
-                <div className="h-12 bg-surface-3 rounded" />
+          <div className="py-6 space-y-4">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="space-y-2 py-2">
+                <div className="h-4 w-36 rounded-sm bg-border-hairline-light dark:bg-border-hairline" />
+                <div className="h-10 w-full rounded-sm bg-border-hairline-light dark:bg-border-hairline" />
               </div>
             ))}
           </div>
         ) : reviews.length === 0 ? (
-          <div className="py-10 text-center text-sm text-zinc-600">No reviews match this filter.</div>
+          <div className="py-10 text-center text-[14px] text-ink-secondary-light dark:text-ink-secondary">
+            No reviews match this rating filter
+          </div>
         ) : (
-          reviews.map(review => (
-            <ReviewCard key={review._id} review={review} isSeller={isSeller} onReplySubmitted={handleReplySubmitted} />
+          reviews.map((review) => (
+            <ReviewRow
+              key={review._id}
+              review={review}
+              isSeller={isSeller}
+              onReplySubmitted={handleReplySubmitted}
+            />
           ))
         )}
       </div>
 
       {pagination && pagination.pages > 1 && (
-        <div className="flex justify-center gap-2">
-          <button onClick={() => setPage(p => Math.max(1, p-1))} disabled={!pagination.hasPrev}
-            className="btn-secondary text-sm px-4 py-2 disabled:opacity-30">← Previous</button>
-          <span className="px-4 py-2 text-sm text-zinc-600">{pagination.page} / {pagination.pages}</span>
-          <button onClick={() => setPage(p => Math.min(pagination.pages, p+1))} disabled={!pagination.hasNext}
-            className="btn-secondary text-sm px-4 py-2 disabled:opacity-30">Next →</button>
+        <div className="flex items-center justify-center gap-3">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            disabled={!pagination.hasPrev}
+          >
+            Previous
+          </Button>
+          <span className="font-mono tabular-nums text-[13px] text-ink-secondary-light dark:text-ink-secondary">
+            Page {pagination.page} of {pagination.pages}
+          </span>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setPage((p) => Math.min(pagination.pages, p + 1))}
+            disabled={!pagination.hasNext}
+          >
+            Next
+          </Button>
         </div>
       )}
     </div>

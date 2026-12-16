@@ -1,171 +1,387 @@
-import { Radio, Mailbox } from 'lucide-react';
-import { useState, useEffect, useCallback } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { Check, RefreshCw } from 'lucide-react';
 import { adminApi } from '../../api/adminApi';
+import { useFeedback } from '../../context/FeedbackContext';
+import Badge, { CourierStatusBadge, EscrowStatusBadge } from '../../components/ui/Badge';
+import Button from '../../components/ui/Button';
 
-const PATHAO_STATUSES = [
-  { key: 'Pickup_Requested', label: ' Pickup Requested', color: 'amber' },
-  { key: 'On_The_Way',       label: ' In Transit',       color: 'blue'  },
-  { key: 'Delivered',        label: ' Delivered',         color: 'emerald' },
-  { key: 'Partial_Delivery', label: ' Partial Delivery',  color: 'orange' },
-  { key: 'Return_In_Transit',label: '↩️ Returning',         color: 'rose'  },
-  { key: 'Returned',         label: ' Returned to Seller',color: 'rose'  },
+const PRIMARY_STEPS = [
+  { key: 'Pickup_Requested', step: 1, label: 'Pickup requested', match: 'Pickup Requested', hint: 'Courier assigned' },
+  { key: 'On_The_Way', step: 2, label: 'In transit', match: 'In Transit', hint: 'Parcel on the way' },
+  { key: 'Delivered', step: 3, label: 'Delivered', match: 'Delivered', hint: 'Starts 24h window' },
 ];
 
-const COLOR_CLASSES = {
-  amber:   'bg-amber-400/10 border-amber-400/20 text-amber-400 hover:bg-amber-400/20',
-  blue:    'bg-blue-400/10 border-blue-400/20 text-blue-400 hover:bg-blue-400/20',
-  emerald: 'bg-emerald-400/10 border-emerald-400/20 text-emerald-400 hover:bg-emerald-400/20',
-  orange:  'bg-orange-400/10 border-orange-400/20 text-orange-400 hover:bg-orange-400/20',
-  rose:    'bg-rose-400/10 border-rose-400/20 text-rose-400 hover:bg-rose-400/20',
-};
+const EXCEPTION_STATUSES = [
+  { key: 'Partial_Delivery', label: 'Partial delivery', match: 'Partial Delivery' },
+  { key: 'Return_In_Transit', label: 'Returning', match: 'Returning' },
+  { key: 'Returned', label: 'Returned to seller', match: 'Returned to Seller' },
+];
+
+const FILTER_TABS = [
+  { value: 'ACTIVE', label: 'Shipped & locked' },
+  { value: 'SHIPPED', label: 'Shipped' },
+  { value: 'LOCKED', label: 'Awaiting dispatch' },
+  { value: 'DELIVERED', label: 'Delivered' },
+];
 
 const AdminSimulator = () => {
+  const { toast } = useFeedback();
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [feedback, setFeedback] = useState({}); // orderId → { msg, error }
-  const [busy, setBusy] = useState({}); // orderId:status → true
+  const [selectedId, setSelectedId] = useState(null);
+  const [busyKey, setBusyKey] = useState('');
+  const [tab, setTab] = useState('ACTIVE');
+  const detailRef = useRef(null);
 
   const fetchOrders = useCallback(async () => {
     setLoading(true);
     try {
-      const { data } = await adminApi.getOrders({ status: 'SHIPPED', limit: 50 });
-      setOrders(data.data.orders || []);
-    } catch (err) {
-      console.error(err);
+      const statusParam = tab === 'ACTIVE' ? 'LOCKED,SHIPPED' : tab;
+      const { data } = await adminApi.getOrders({ status: statusParam, limit: 50 });
+      const list = data.data.orders || [];
+      setOrders(list);
+      setSelectedId((prev) => (prev && list.some((o) => o._id === prev) ? prev : list[0]?._id || null));
+    } catch {
+      toast.error('Failed to load orders for simulation');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [tab, toast]);
 
-  useEffect(() => { fetchOrders(); }, [fetchOrders]);
+  useEffect(() => {
+    fetchOrders();
+  }, [fetchOrders]);
 
-  const handleSimulate = async (orderId, status) => {
-    const key = `${orderId}:${status}`;
-    setBusy(p => ({ ...p, [key]: true }));
-    try {
-      const { data } = await adminApi.simulateStatus(orderId, status);
-      setFeedback(p => ({ ...p, [orderId]: { msg: data.message, error: false } }));
-      // Refetch after a short delay so the list updates
-      setTimeout(fetchOrders, 800);
-    } catch (err) {
-      setFeedback(p => ({
-        ...p,
-        [orderId]: { msg: err.response?.data?.message || 'Failed', error: true }
-      }));
-    } finally {
-      setBusy(p => ({ ...p, [key]: false }));
-      setTimeout(() => setFeedback(p => ({ ...p, [orderId]: null })), 4000);
+  const handleSelectOrder = (orderId) => {
+    setSelectedId(orderId);
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      requestAnimationFrame(() => {
+        detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
     }
   };
 
+  const handleSimulate = async (orderId, status) => {
+    const key = `${orderId}:${status}`;
+    setBusyKey(key);
+    try {
+      const { data } = await adminApi.simulateStatus(orderId, status);
+      const updated = data.data?.order;
+      if (updated) {
+        setOrders((prev) => {
+          const next = prev
+            .map((o) => (o._id === updated._id ? updated : o))
+            .filter((o) => (tab === 'ACTIVE' ? ['LOCKED', 'SHIPPED'].includes(o.escrowStatus) : o.escrowStatus === tab));
+          if (!next.some((o) => o._id === selectedId)) {
+            setSelectedId(next[0]?._id || null);
+          }
+          return next;
+        });
+      } else {
+        await fetchOrders();
+      }
+      toast.success(data.message || `Updated courier status to ${status}`);
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Simulation failed');
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  const selectedOrder = orders.find((o) => o._id === selectedId) || orders[0] || null;
+  const canSimulate = selectedOrder ? ['LOCKED', 'SHIPPED'].includes(selectedOrder.escrowStatus) : false;
+  const activeStepIndex = selectedOrder
+    ? PRIMARY_STEPS.findIndex((s) => s.match === selectedOrder.courierStatus)
+    : -1;
+  const eventHistory = selectedOrder?.courierStatusHistory ? [...selectedOrder.courierStatusHistory].reverse() : [];
+
   return (
-    <div className="p-6 max-w-5xl mx-auto space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <p className="section-label mb-1">Admin Tools</p>
-          <h1 className="text-2xl font-bold text-zinc-100">Pathao Sandbox Simulator</h1>
-          <p className="text-sm text-zinc-500 mt-0.5">
-            Trigger any Pathao courier status for orders currently in <span className="text-violet-400 font-medium">SHIPPED</span> state.
+    <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-6">
+      {/* Calm Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h1 className="text-[32px]/[1.2] font-semibold tracking-[-0.01em] text-ink-primary-light dark:text-ink-primary">
+              Courier simulator
+            </h1>
+            <Badge variant="seal">Test mode</Badge>
+          </div>
+          <p className="text-[14px] text-ink-secondary-light dark:text-ink-secondary">
+            Select an order on the left and emit a courier status on the right — buyer tracking updates immediately.
           </p>
         </div>
-        <button onClick={fetchOrders} className="btn-secondary text-sm px-4 py-2 flex items-center gap-2">
-          <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-          </svg>
-          Refresh
-        </button>
+
+        <Button variant="secondary" size="sm" onClick={fetchOrders} loading={loading}>
+          {!loading && <RefreshCw aria-hidden="true" className="w-4 h-4" strokeWidth={1.5} />}
+          <span>Refresh</span>
+        </Button>
       </div>
 
-      {/* Info box */}
-      <div className="bg-violet-500/10 border border-violet-500/20 rounded-2xl px-5 py-4 text-sm text-zinc-400 leading-relaxed">
-        <p className="font-semibold text-violet-400 mb-1"><Radio className="inline w-5 h-5 mr-1 align-text-bottom" /> How this works</p>
-        <p>In production, Pathao automatically sends these status updates to your webhook as the courier moves through the delivery lifecycle. In Sandbox mode, you use this panel to manually trigger each step to test the full buyer experience.</p>
+      {/* Filter Tabs */}
+      <div
+        role="tablist"
+        aria-label="Filter simulation orders"
+        className="flex items-center gap-6 overflow-x-auto border-b border-border-hairline-light dark:border-border-hairline"
+      >
+        {FILTER_TABS.map((t) => {
+          const active = tab === t.value;
+          return (
+            <button
+              key={t.value}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setTab(t.value)}
+              className={`relative shrink-0 py-3 text-[14px] font-medium transition-colors duration-150 ${
+                active
+                  ? 'text-ink-primary-light dark:text-ink-primary'
+                  : 'text-ink-secondary-light dark:text-ink-secondary hover:text-ink-primary-light dark:hover:text-ink-primary'
+              }`}
+            >
+              <span>{t.label}</span>
+              {active && (
+                <span
+                  aria-hidden="true"
+                  className="absolute bottom-0 left-0 right-0 h-[2px] bg-brand-light-500 dark:bg-brand-500"
+                />
+              )}
+            </button>
+          );
+        })}
       </div>
 
-      {/* Orders list */}
+      {/* Content */}
       {loading ? (
-        <div className="space-y-4">
-          {[...Array(3)].map((_, i) => (
-            <div key={i} className="h-28 bg-surface-2 rounded-2xl animate-pulse" />
-          ))}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-5 h-72 rounded-md bg-surface-light dark:bg-surface border border-border-hairline-light dark:border-border-hairline" />
+          <div className="lg:col-span-7 h-72 rounded-md bg-surface-light dark:bg-surface border border-border-hairline-light dark:border-border-hairline" />
         </div>
       ) : orders.length === 0 ? (
-        <div className="card rounded-2xl px-5 py-16 text-center">
-          <p className="text-3xl mb-3"><Mailbox className="inline w-5 h-5 mr-1 align-text-bottom" /></p>
-          <p className="text-zinc-400 font-medium">No shipped orders to simulate</p>
-          <p className="text-sm text-zinc-600 mt-1">Orders must be in SHIPPED state to appear here.</p>
+        <div className="py-16 text-center border border-border-hairline-light dark:border-border-hairline rounded-md bg-surface-light dark:bg-surface">
+          <p className="text-[15px] font-medium text-ink-primary-light dark:text-ink-primary">
+            No orders in this filter
+          </p>
+          <p className="text-[13px] text-ink-secondary-light dark:text-ink-secondary mt-1">
+            Place a buyer order or switch tabs to test courier status simulation
+          </p>
         </div>
       ) : (
-        <div className="space-y-4">
-          {orders.map(order => (
-            <motion.div
-              key={order._id}
-              layout
-              className="card rounded-2xl px-5 py-5 space-y-4"
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left Pane: Clean Order Selector List */}
+          <div className="lg:col-span-5 bg-surface-light dark:bg-surface border border-border-hairline-light dark:border-border-hairline rounded-md overflow-hidden">
+            <div className="px-4 py-3 border-b border-border-hairline-light dark:border-border-hairline flex items-center justify-between">
+              <span className="text-[13px] font-semibold text-ink-primary-light dark:text-ink-primary">
+                Orders
+              </span>
+              <span className="font-mono tabular-nums text-[12px] text-ink-tertiary-light dark:text-ink-tertiary">
+                {orders.length}
+              </span>
+            </div>
+
+            <div className="divide-y divide-border-hairline-light dark:divide-border-hairline max-h-[520px] overflow-y-auto">
+              {orders.map((order) => {
+                const isSelected = selectedOrder?._id === order._id;
+                return (
+                  <button
+                    key={order._id}
+                    type="button"
+                    onClick={() => handleSelectOrder(order._id)}
+                    className={`w-full text-left px-4 py-3.5 border-l-[3px] transition-colors duration-150 ${
+                      isSelected
+                        ? 'border-l-brand-light-500 dark:border-l-brand-500 bg-canvas-light/80 dark:bg-surface-raised'
+                        : 'border-l-transparent hover:bg-canvas-light/40 dark:hover:bg-surface-raised/50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono tabular-nums text-[13px] font-semibold text-ink-primary-light dark:text-ink-primary">
+                        #{order._id.slice(-8).toUpperCase()}
+                      </span>
+                      <span className="font-mono tabular-nums text-[13px] font-medium text-ink-secondary-light dark:text-ink-secondary">
+                        ৳{order.totalAmount?.toLocaleString('en-BD')}
+                      </span>
+                    </div>
+
+                    <p className="text-[13px] text-ink-secondary-light dark:text-ink-secondary truncate mt-1">
+                      {order.items?.[0]?.title || 'Order'}
+                      {order.buyer?.name ? ` · ${order.buyer.name}` : ''}
+                    </p>
+
+                    <div className="flex items-center gap-1.5 flex-wrap mt-2">
+                      <EscrowStatusBadge status={order.escrowStatus} />
+                      <CourierStatusBadge status={order.courierStatus} />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Right Pane: Focused Controller for Selected Order */}
+          {selectedOrder && (
+            <div
+              ref={detailRef}
+              className="lg:col-span-7 bg-surface-light dark:bg-surface border border-border-light dark:border-border rounded-md p-5 sm:p-6 space-y-6"
             >
-              {/* Order info */}
-              <div className="flex items-start justify-between">
-                <div>
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className="font-mono text-sm font-bold text-zinc-200">
-                      #{order._id.slice(-8).toUpperCase()}
-                    </span>
-                    <span className="text-xs px-2 py-0.5 rounded-full bg-violet-500/10 border border-violet-500/20 text-violet-400 font-medium">
-                      SHIPPED
-                    </span>
+              {/* Selected order summary */}
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-4 border-b border-border-hairline-light dark:border-border-hairline">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <h2 className="font-mono tabular-nums text-[18px] font-semibold text-ink-primary-light dark:text-ink-primary">
+                      #{selectedOrder._id.slice(-8).toUpperCase()}
+                    </h2>
+                    <EscrowStatusBadge status={selectedOrder.escrowStatus} />
+                    <CourierStatusBadge status={selectedOrder.courierStatus} />
                   </div>
-                  {order.items?.[0] && (
-                    <p className="text-sm text-zinc-400 truncate max-w-xs">{order.items[0].title}</p>
-                  )}
-                  {order.trackingNumber && (
-                    <p className="text-xs text-zinc-600 mt-0.5 font-mono">
-                      Tracking: {order.trackingNumber}
+                  <p className="text-[13px] text-ink-secondary-light dark:text-ink-secondary truncate">
+                    {selectedOrder.items?.[0]?.title || 'Order'}
+                    {selectedOrder.buyer?.name ? ` · Buyer: ${selectedOrder.buyer.name}` : ''}
+                  </p>
+                  {selectedOrder.trackingNumber && (
+                    <p className="font-mono tabular-nums text-[12px] text-ink-tertiary-light dark:text-ink-tertiary">
+                      Tracking: {selectedOrder.trackingNumber}
                     </p>
                   )}
                 </div>
-                <p className="font-semibold text-zinc-100 shrink-0">
-                  ৳{order.totalAmount?.toLocaleString('en-BD')}
+
+                <p className="font-mono tabular-nums text-[18px] font-semibold text-brand-light-500 dark:text-brand-400 shrink-0">
+                  ৳{selectedOrder.totalAmount?.toLocaleString('en-BD')}
                 </p>
               </div>
 
-              {/* Feedback */}
-              <AnimatePresence>
-                {feedback[order._id] && (
-                  <motion.p
-                    initial={{ opacity: 0, y: -4 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0 }}
-                    className={`text-xs font-medium px-3 py-2 rounded-lg
-                      ${feedback[order._id].error
-                        ? 'bg-rose-500/10 text-rose-400'
-                        : 'bg-emerald-400/10 text-emerald-400'}`}
-                  >
-                    {feedback[order._id].msg}
-                  </motion.p>
-                )}
-              </AnimatePresence>
+              {/* Primary 3-step progression */}
+              {canSimulate ? (
+                <div className="space-y-5">
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <h3 className="text-[13px] font-semibold text-ink-primary-light dark:text-ink-primary">
+                        Delivery progression
+                      </h3>
+                      {selectedOrder.escrowStatus === 'LOCKED' && (
+                        <span className="text-[12px] text-ink-tertiary-light dark:text-ink-tertiary">
+                          Auto-dispatches Locked orders on click
+                        </span>
+                      )}
+                    </div>
 
-              {/* Status buttons */}
-              <div className="flex flex-wrap gap-2">
-                {PATHAO_STATUSES.map(({ key, label, color }) => {
-                  const busyKey = `${order._id}:${key}`;
-                  return (
-                    <button
-                      key={key}
-                      disabled={!!busy[busyKey]}
-                      onClick={() => handleSimulate(order._id, key)}
-                      className={`text-xs px-3 py-1.5 rounded-lg border font-medium transition disabled:opacity-50
-                        ${COLOR_CLASSES[color]}`}
-                    >
-                      {busy[busyKey] ? ' Sending…' : label}
-                    </button>
-                  );
-                })}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      {PRIMARY_STEPS.map((s, idx) => {
+                        const isActive = selectedOrder.courierStatus === s.match;
+                        const isDone =
+                          selectedOrder.courierStatus === 'Delivered' ||
+                          (activeStepIndex > idx && activeStepIndex !== -1);
+                        const isBusy = busyKey === `${selectedOrder._id}:${s.key}`;
+                        const anyBusy = busyKey.startsWith(`${selectedOrder._id}:`);
+
+                        return (
+                          <button
+                            key={s.key}
+                            type="button"
+                            disabled={anyBusy}
+                            onClick={() => handleSimulate(selectedOrder._id, s.key)}
+                            className={`text-left rounded-md p-3.5 border transition-colors duration-150 disabled:opacity-50 ${
+                              isActive
+                                ? 'border-brand-light-500 dark:border-brand-500 bg-brand-light-500/10 dark:bg-brand-500/10'
+                                : 'border-border-light dark:border-border bg-canvas-light/40 dark:bg-surface-raised/60 hover:border-brand-400'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono tabular-nums text-[12px] font-semibold text-ink-tertiary-light dark:text-ink-tertiary">
+                                Step {s.step}
+                              </span>
+                              {isBusy ? (
+                                <span
+                                  aria-hidden="true"
+                                  className="w-3.5 h-3.5 rounded-full border-2 border-brand-500 border-t-transparent animate-spin"
+                                />
+                              ) : isActive || isDone ? (
+                                <span
+                                  className={`w-4 h-4 rounded-full flex items-center justify-center ${
+                                    isActive
+                                      ? 'bg-brand-light-500 dark:bg-brand-500 text-ink-primary'
+                                      : 'bg-brand-light-500/20 dark:bg-brand-500/20 text-brand-light-500 dark:text-brand-400'
+                                  }`}
+                                >
+                                  <Check aria-hidden="true" className="w-2.5 h-2.5" strokeWidth={2.5} />
+                                </span>
+                              ) : null}
+                            </div>
+                            <p className="mt-1.5 text-[14px] font-semibold text-ink-primary-light dark:text-ink-primary">
+                              {s.label}
+                            </p>
+                            <p className="text-[12px] text-ink-tertiary-light dark:text-ink-tertiary mt-0.5">
+                              {s.hint}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Exception statuses */}
+                  <div className="pt-4 border-t border-border-hairline-light dark:border-border-hairline space-y-2.5">
+                    <h3 className="text-[13px] font-medium text-ink-secondary-light dark:text-ink-secondary">
+                      Exception statuses
+                    </h3>
+                    <div className="flex flex-wrap gap-2">
+                      {EXCEPTION_STATUSES.map((ex) => {
+                        const isActive = selectedOrder.courierStatus === ex.match;
+                        const isBusy = busyKey === `${selectedOrder._id}:${ex.key}`;
+                        const anyBusy = busyKey.startsWith(`${selectedOrder._id}:`);
+
+                        return (
+                          <Button
+                            key={ex.key}
+                            variant={isActive ? 'danger' : 'secondary'}
+                            size="sm"
+                            loading={isBusy}
+                            disabled={anyBusy}
+                            onClick={() => handleSimulate(selectedOrder._id, ex.key)}
+                          >
+                            {ex.label}
+                          </Button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-md bg-canvas-light dark:bg-surface-raised border border-border-hairline-light dark:border-border-hairline px-4 py-3 text-[13px] text-ink-secondary-light dark:text-ink-secondary">
+                  Delivered — 24-hour buyer inspection window active. No further courier simulation needed.
+                </div>
+              )}
+
+              {/* Event Log */}
+              <div className="pt-4 border-t border-border-hairline-light dark:border-border-hairline space-y-2.5">
+                <h3 className="text-[13px] font-medium text-ink-secondary-light dark:text-ink-secondary">
+                  Courier event log ({eventHistory.length})
+                </h3>
+                {eventHistory.length === 0 ? (
+                  <p className="text-[13px] text-ink-tertiary-light dark:text-ink-tertiary">
+                    No courier events emitted yet for this order
+                  </p>
+                ) : (
+                  <div className="divide-y divide-border-hairline-light dark:divide-border-hairline border-y border-border-hairline-light dark:border-border-hairline">
+                    {eventHistory.slice(0, 6).map((evt, idx) => (
+                      <div key={idx} className="py-2 flex items-center justify-between gap-4 text-[13px]">
+                        <span className="font-medium text-ink-primary-light dark:text-ink-primary">
+                          {evt.status}
+                        </span>
+                        <span className="font-mono tabular-nums text-[12px] text-ink-tertiary-light dark:text-ink-tertiary shrink-0">
+                          {new Date(evt.timestamp).toLocaleString('en-BD', {
+                            day: '2-digit',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            hour12: false,
+                          })}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
-            </motion.div>
-          ))}
+            </div>
+          )}
         </div>
       )}
     </div>

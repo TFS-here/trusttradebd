@@ -1,15 +1,19 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
+import { ArrowLeft } from 'lucide-react';
 import { adminApi } from '../../api/adminApi';
 import { productApi } from '../../api/productApi';
+import { useFeedback } from '../../context/FeedbackContext';
+import Badge from '../../components/ui/Badge';
+import Button from '../../components/ui/Button';
 
 const AdminSellerProducts = () => {
   const { id } = useParams();
+  const { toast, confirm, prompt } = useFeedback();
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  
+
   const fetchProducts = useCallback(async () => {
     setLoading(true);
     try {
@@ -28,101 +32,153 @@ const AdminSellerProducts = () => {
 
   const handleToggleBan = async (product) => {
     if (product.isBanned) {
-      if (!window.confirm("Are you sure you want to unban this product?")) return;
+      const ok = await confirm({
+        title: 'Unban product',
+        message: 'This product will become visible to buyers in the marketplace again.',
+        confirmLabel: 'Unban product',
+      });
+      if (!ok) return;
       try {
         await adminApi.unbanProduct(product._id);
-        setProducts(prev => prev.map(p => p._id === product._id ? { ...p, isBanned: false, bannedReason: '' } : p));
+        setProducts((prev) =>
+          prev.map((p) => (p._id === product._id ? { ...p, isBanned: false, bannedReason: '' } : p))
+        );
+        toast.success('Product unbanned');
       } catch (err) {
-        alert("Failed to unban product: " + (err.response?.data?.message || err.message));
+        toast.error('Failed to unban product: ' + (err.response?.data?.message || err.message));
       }
     } else {
-      const reason = window.prompt("Enter reason for banning this product:");
+      const reason = await prompt({
+        title: 'Ban product',
+        label: 'Reason for ban',
+        placeholder: 'Describe the policy or listing violation',
+        confirmLabel: 'Ban product',
+        multiline: true,
+      });
       if (!reason) return;
       try {
         await adminApi.banProduct(product._id, reason);
-        setProducts(prev => prev.map(p => p._id === product._id ? { ...p, isBanned: true, bannedReason: reason } : p));
+        setProducts((prev) =>
+          prev.map((p) => (p._id === product._id ? { ...p, isBanned: true, bannedReason: reason } : p))
+        );
+        toast.success('Product banned');
       } catch (err) {
-        alert("Failed to ban product: " + (err.response?.data?.message || err.message));
+        toast.error('Failed to ban product: ' + (err.response?.data?.message || err.message));
       }
     }
   };
 
   const handleDelete = async (productId) => {
-    if (!window.confirm("Are you sure you want to delete this product?")) return;
+    const ok = await confirm({
+      title: 'Delete product',
+      message: 'This listing will be permanently removed and cannot be recovered.',
+      confirmLabel: 'Delete product',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await productApi.remove(productId);
-      setProducts(prev => prev.filter(p => p._id !== productId));
+      setProducts((prev) => prev.filter((p) => p._id !== productId));
+      toast.success('Product deleted');
     } catch (err) {
-      alert("Failed to delete product: " + (err.response?.data?.message || err.message));
+      toast.error('Failed to delete product: ' + (err.response?.data?.message || err.message));
     }
   };
 
   return (
-    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-5 sm:space-y-6">
-      <div className="flex items-center gap-4 mb-4">
-        <Link to="/admin/users" className="text-zinc-400 hover:text-white transition">
-          ← Back to Users
-        </Link>
-      </div>
-      <div>
-        <h1 className="text-2xl font-bold text-zinc-100">Seller Products</h1>
-        <p className="text-sm text-zinc-600 mt-0.5">Manage products for seller ID: {id}</p>
+    <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-6">
+      <div className="space-y-2">
+        <Button as={Link} to="/admin/users" variant="ghost" size="sm" className="px-0">
+          <ArrowLeft aria-hidden="true" className="w-4 h-4" strokeWidth={1.5} />
+          <span>Back to users</span>
+        </Button>
+        <h1 className="text-[32px]/[1.2] font-semibold tracking-[-0.01em] text-ink-primary-light dark:text-ink-primary">
+          Seller products
+        </h1>
+        <p className="font-mono tabular-nums text-[13px] text-ink-tertiary-light dark:text-ink-tertiary">
+          Seller #{id ? id.slice(-8).toUpperCase() : '—'}
+        </p>
       </div>
 
-      <div className="card rounded-2xl overflow-hidden">
-        {loading ? (
-          <div className="p-6 space-y-3 animate-pulse">
-            {[...Array(3)].map((_, i) => <div key={i} className="h-20 bg-surface-2 rounded-xl" />)}
-          </div>
-        ) : error ? (
-          <p className="text-center py-12 text-rose-400 text-sm">{error}</p>
-        ) : products.length === 0 ? (
-          <p className="text-center py-12 text-zinc-600 text-sm">This seller has no products.</p>
-        ) : (
-          <div className="divide-y divide-white/5">
-            {products.map(product => (
-              <motion.div key={product._id} layout
-                className={`flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 px-4 sm:px-5 py-4 transition ${product.isBanned ? 'opacity-60 bg-rose-500/5' : 'hover:bg-white/3'}`}>
-                <img src={product.images?.[0] || '/placeholder-product.jpg'}
-                  alt="" className="w-16 h-16 rounded-xl object-cover ring-1 ring-white/10 shrink-0" />
+      {loading ? (
+        <div className="divide-y divide-border-hairline-light dark:divide-border-hairline border-y border-border-hairline-light dark:border-border-hairline">
+          {[...Array(3)].map((_, i) => (
+            <div key={i} className="py-4 flex items-center gap-4">
+              <div className="w-12 h-12 rounded-sm bg-border-hairline-light dark:bg-border-hairline shrink-0" />
+              <div className="flex-1 space-y-2">
+                <div className="h-4 w-48 rounded-sm bg-border-hairline-light dark:bg-border-hairline" />
+                <div className="h-3 w-24 rounded-sm bg-border-hairline-light dark:bg-border-hairline" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : error ? (
+        <div className="py-12 text-center border-y border-border-hairline-light dark:border-border-hairline text-[14px] text-status-hold-light dark:text-[#D17B84]">
+          {error}
+        </div>
+      ) : products.length === 0 ? (
+        <div className="py-12 text-center border-y border-border-hairline-light dark:border-border-hairline text-[14px] text-ink-secondary-light dark:text-ink-secondary">
+          This seller has no products
+        </div>
+      ) : (
+        <div className="divide-y divide-border-hairline-light dark:divide-border-hairline border-y border-border-hairline-light dark:border-border-hairline">
+          {products.map((product) => (
+            <div
+              key={product._id}
+              className={`flex flex-col sm:flex-row sm:items-center gap-4 py-4 px-2 hover:bg-surface-light dark:hover:bg-surface transition-colors duration-150 ${
+                product.isBanned ? 'opacity-65' : ''
+              }`}
+            >
+              <div className="flex items-center gap-3.5 flex-1 min-w-0">
+                <img
+                  src={product.images?.[0] || '/placeholder-product.jpg'}
+                  alt={product.title}
+                  className="w-12 h-12 rounded-sm object-cover bg-canvas-light dark:bg-surface-raised border border-border-hairline-light dark:border-border-hairline shrink-0"
+                  onError={(e) => {
+                    e.target.src = '/placeholder-product.jpg';
+                  }}
+                />
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap mb-1">
-                    <Link to={`/products/${product._id}`}
-                      className="font-semibold text-sm text-zinc-200 hover:text-violet-400 transition truncate">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Link
+                      to={`/products/${product._id}`}
+                      className="text-[14px] font-semibold text-ink-primary-light dark:text-ink-primary hover:text-brand-light-500 dark:hover:text-brand-400 truncate"
+                    >
                       {product.title}
                     </Link>
-                    {product.isBanned && <span className="badge-rose text-xs px-2 py-0.5 rounded-full">Banned</span>}
-                    {!product.isActive && !product.isBanned && <span className="badge-amber text-xs px-2 py-0.5 rounded-full">Inactive</span>}
+                    {product.isBanned && <Badge variant="hold">Banned</Badge>}
+                    {!product.isActive && !product.isBanned && <Badge variant="neutral">Inactive</Badge>}
                   </div>
-                  <div className="text-xs text-zinc-500 flex items-center gap-3">
+                  <div className="flex items-center gap-4 font-mono tabular-nums text-[12px] text-ink-tertiary-light dark:text-ink-tertiary mt-0.5">
                     <span>৳{product.price.toLocaleString('en-BD')}</span>
-                    <span>Stock: {product.stock}</span>
-                    <span>Sold: {product.hasSold ? 'Yes' : 'No'}</span>
+                    <span>Stock {product.stock}</span>
+                    <span>{product.hasSold ? 'Has sales' : 'No sales'}</span>
                   </div>
                   {product.isBanned && product.bannedReason && (
-                    <p className="text-xs text-rose-400/80 truncate mt-1">Reason: {product.bannedReason}</p>
+                    <p className="text-[12px] text-status-hold-light dark:text-[#D17B84] truncate mt-1">
+                      Reason: {product.bannedReason}
+                    </p>
                   )}
                 </div>
-                
-                <div className="flex items-center gap-2 shrink-0 flex-col sm:flex-row">
-                  <button onClick={() => handleToggleBan(product)}
-                    className={`text-xs px-3 py-1.5 rounded-lg border font-medium transition w-full sm:w-auto ${
-                      product.isBanned 
-                        ? 'bg-emerald-400/10 border-emerald-400/20 text-emerald-400 hover:bg-emerald-400/20' 
-                        : 'bg-amber-500/10 border-amber-500/20 text-amber-400 hover:bg-amber-500/20'
-                    }`}>
-                    {product.isBanned ? 'Unban' : 'Ban'}
-                  </button>
-                  <button onClick={() => handleDelete(product._id)}
-                    className="text-xs px-3 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-400 hover:bg-rose-500/20 transition font-medium w-full sm:w-auto">
-                    Delete
-                  </button>
-                </div>
-              </motion.div>
-            ))}
-          </div>
-        )}
-      </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Button variant="ghost" size="sm" onClick={() => handleToggleBan(product)}>
+                  {product.isBanned ? 'Unban' : 'Ban'}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => handleDelete(product._id)}
+                  className="text-status-hold-light dark:text-[#D17B84]"
+                >
+                  Delete
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 };

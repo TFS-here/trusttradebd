@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const Order = require('../models/Order.model');
 const { releaseFunds } = require('../utils/escrow');
+const OrderService = require('../services/order.service');
 const ApiError = require('../utils/apiError');
 const cron = require('node-cron');
 
@@ -63,6 +64,7 @@ exports.pathaoWebhook = async (req, res, next) => {
 
     // ── Handle Delivered ──────────────────────────────────────────
     const isDelivered = ['delivered', 'Delivered'].includes(normalizedStatus);
+    let transitionedToDelivered = false;
     if (isDelivered && order.escrowStatus === 'SHIPPED') {
       const releaseDate = new Date();
       releaseDate.setHours(releaseDate.getHours() + 24); // 24-hour buyer inspection window
@@ -70,10 +72,14 @@ exports.pathaoWebhook = async (req, res, next) => {
       const systemActor = { _id: null, role: 'system' };
       order.transitionEscrow('DELIVERED', systemActor, 'Pathao Webhook: Item Delivered.');
       order.escrowReleaseDate = releaseDate;
+      transitionedToDelivered = true;
       console.log(`✅ Order ${order._id} marked DELIVERED. Escrow auto-releases at ${releaseDate}`);
     }
 
     await order.save();
+    if (transitionedToDelivered) {
+      OrderService.notifyOrderDelivered(order._id);
+    }
     return res.status(200).json({ received: true });
   } catch (error) {
     console.error('Pathao webhook error:', error.message);

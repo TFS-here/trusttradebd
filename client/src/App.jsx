@@ -1,9 +1,9 @@
 import { ShoppingBag } from 'lucide-react';
 import { Suspense, lazy, useState, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation, Link } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
 import { AuthProvider } from './context/AuthContext';
 import { CartProvider } from './context/CartContext';
+import { FeedbackProvider } from './context/FeedbackContext';
 import {
   ProtectedRoute,
   RoleRoute,
@@ -12,6 +12,8 @@ import {
 } from './components/routes/RouteGuards';
 import Navbar from './components/layout/Navbar';
 import AdminLayout from './components/layout/AdminLayout';
+import Button from './components/ui/Button';
+import { CourierStatusBadge, EscrowStatusBadge } from './components/ui/Badge';
 import { orderApi } from './api/orderApi';
 
 // ── Lazy-loaded pages ─────────────────────────────────────────────
@@ -52,25 +54,13 @@ const AdminSettings  = lazy(() => import('./pages/admin/AdminSettings'));
 // ── Page transition ───────────────────────────────────────────────
 const PageTransition = ({ children }) => {
   const location = useLocation();
-  return (
-    <AnimatePresence mode="wait">
-      <motion.div
-        key={location.pathname}
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0, y: -4 }}
-        transition={{ duration: 0.18 }}
-      >
-        {children}
-      </motion.div>
-    </AnimatePresence>
-  );
+  return <div key={location.pathname}>{children}</div>;
 };
 
 // ── Loading fallback ──────────────────────────────────────────────
 const PageLoader = () => (
   <div className="min-h-[60vh] flex items-center justify-center">
-    <div className="w-7 h-7 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+    <div className="w-7 h-7 border-2 border-brand-500 border-t-transparent rounded-full animate-spin" />
   </div>
 );
 
@@ -84,75 +74,110 @@ const MainLayout = ({ children }) => (
   </>
 );
 
-// ── Buyer order list ──────────────────────────────────────────────
-const STATUS_STYLES = {
-  LOCKED:    'bg-amber-100 text-amber-700',
-  SHIPPED:   'bg-blue-100 text-blue-700',
-  DELIVERED: 'bg-indigo-100 text-indigo-700',
-  RELEASED:  'bg-green-100 text-green-700',
-  ON_HOLD:   'bg-red-100 text-red-700',
-  REFUNDED:  'bg-gray-100 text-gray-500',
-};
-
+// ── Buyer order list (Level 0 ledger list) ────────────────────────
 const BuyerOrderList = () => {
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    orderApi.getAll({ limit: 20 })
+    orderApi
+      .getAll({ limit: 20 })
       .then(({ data }) => setOrders(data.data.orders))
       .finally(() => setLoading(false));
   }, []);
 
   return (
-    <div className="max-w-3xl mx-auto px-4 py-8 space-y-4">
-      <h1 className="text-2xl font-bold text-gray-900 mb-6">My Orders</h1>
-      {loading && [...Array(3)].map((_, i) => (
-        <div key={i} className="h-20 bg-gray-100 rounded-2xl animate-pulse" />
-      ))}
-      {!loading && orders.length === 0 && (
-        <div className="text-center py-16">
-          <div className="text-4xl mb-3"><ShoppingBag className="inline w-5 h-5 mr-1 align-text-bottom" /></div>
-          <p className="text-gray-500">You haven't placed any orders yet.</p>
-          <Link to="/" className="mt-3 inline-block text-blue-600 hover:underline text-sm">
-            Browse products →
-          </Link>
+    <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+      <div>
+        <h1 className="text-[32px]/[1.2] font-semibold tracking-[-0.01em] text-ink-primary-light dark:text-ink-primary">
+          My orders
+        </h1>
+        <p className="text-[15px]/[1.6] text-ink-secondary-light dark:text-ink-secondary mt-1">
+          Escrow status and shipment history for your purchases
+        </p>
+      </div>
+
+      {loading && (
+        <div className="divide-y divide-border-hairline-light dark:divide-border-hairline border-y border-border-hairline-light dark:border-border-hairline">
+          {[...Array(3)].map((_, i) => (
+            <div key={i} className="py-4 flex items-center gap-4">
+              <div className="w-12 h-12 rounded-sm bg-border-hairline-light dark:bg-border-hairline shrink-0" />
+              <div className="flex-1 space-y-2">
+                <div className="h-4 w-36 rounded-sm bg-border-hairline-light dark:bg-border-hairline" />
+                <div className="h-3 w-24 rounded-sm bg-border-hairline-light dark:bg-border-hairline" />
+              </div>
+            </div>
+          ))}
         </div>
       )}
-      {orders.map((order) => (
-        <Link
-          key={order._id}
-          to={`/orders/${order._id}`}
-          className="card flex items-center gap-4 px-5 py-4 hover:shadow-md
-                     hover:border-gray-200 transition-all block"
-        >
-          <img
-            src={order.items[0]?.image || '/placeholder-product.jpg'}
-            alt=""
-            className="w-14 h-14 rounded-xl object-cover bg-gray-50 shrink-0"
-          />
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2 mb-0.5">
-              <span className="font-mono text-sm font-bold text-gray-800">
-                #{order._id.slice(-8).toUpperCase()}
-              </span>
-              <span className={`text-xs px-2.5 py-0.5 rounded-full font-semibold
-                                ${STATUS_STYLES[order.escrowStatus] || ''}`}>
-                {order.escrowStatus}
-              </span>
-            </div>
-            <p className="text-xs text-gray-400 truncate">
-              {order.items.length} item{order.items.length !== 1 ? 's' : ''} ·{' '}
-              {new Date(order.createdAt).toLocaleDateString('en-BD', {
-                day: 'numeric', month: 'short', year: 'numeric',
-              })}
+
+      {!loading && orders.length === 0 && (
+        <div className="py-16 text-center border border-border-hairline-light dark:border-border-hairline rounded-md bg-surface-light dark:bg-surface space-y-4">
+          <div className="w-10 h-10 rounded-md border border-border-light dark:border-border mx-auto flex items-center justify-center">
+            <ShoppingBag
+              aria-hidden="true"
+              strokeWidth={1.5}
+              className="w-5 h-5 text-ink-tertiary-light dark:text-ink-tertiary"
+            />
+          </div>
+          <div>
+            <p className="text-[15px] font-medium text-ink-primary-light dark:text-ink-primary">
+              No orders placed yet
+            </p>
+            <p className="text-[13px] text-ink-secondary-light dark:text-ink-secondary mt-1">
+              Browse escrow-protected products in the marketplace
             </p>
           </div>
-          <p className="font-bold text-gray-800 shrink-0">
-            ৳{order.totalAmount.toLocaleString('en-BD')}
-          </p>
-        </Link>
-      ))}
+          <Button as={Link} to="/" variant="secondary" size="sm">
+            Browse marketplace
+          </Button>
+        </div>
+      )}
+
+      {!loading && orders.length > 0 && (
+        <div className="divide-y divide-border-hairline-light dark:divide-border-hairline border-y border-border-hairline-light dark:border-border-hairline">
+          {orders.map((order) => (
+            <Link
+              key={order._id}
+              to={`/orders/${order._id}`}
+              className="flex items-center gap-4 py-4 px-2 hover:bg-surface-light dark:hover:bg-surface transition-colors duration-150"
+            >
+              <img
+                src={order.items[0]?.image || '/placeholder-product.jpg'}
+                alt=""
+                className="w-12 h-12 rounded-sm object-cover bg-canvas-light dark:bg-surface-raised border border-border-hairline-light dark:border-border-hairline shrink-0"
+                onError={(e) => {
+                  e.target.src = '/placeholder-product.jpg';
+                }}
+              />
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2.5 flex-wrap mb-1">
+                  <span className="font-mono tabular-nums text-[14px] font-semibold text-ink-primary-light dark:text-ink-primary">
+                    #{order._id.slice(-8).toUpperCase()}
+                  </span>
+                  <EscrowStatusBadge status={order.escrowStatus} />
+                  <CourierStatusBadge status={order.courierStatus} />
+                </div>
+                <div className="flex items-center gap-3 text-[12px] text-ink-tertiary-light dark:text-ink-tertiary">
+                  <span className="font-mono tabular-nums">
+                    {order.items.length} item{order.items.length !== 1 ? 's' : ''}
+                  </span>
+                  <span className="font-mono tabular-nums">
+                    {new Date(order.createdAt).toLocaleDateString('en-BD', {
+                      day: '2-digit',
+                      month: 'short',
+                      year: 'numeric',
+                    })}
+                  </span>
+                </div>
+              </div>
+              <p className="font-mono tabular-nums text-[15px] font-semibold text-ink-primary-light dark:text-ink-primary shrink-0">
+                ৳{order.totalAmount.toLocaleString('en-BD')}
+              </p>
+            </Link>
+          ))}
+        </div>
+      )}
     </div>
   );
 };
@@ -162,6 +187,7 @@ const App = () => (
   <BrowserRouter>
     <AuthProvider>
       <CartProvider>
+      <FeedbackProvider>
       <Suspense fallback={<PageLoader />}>
         <Routes>
 
@@ -242,17 +268,26 @@ const App = () => (
           {/* ── 404 ───────────────────────────────────────────── */}
           <Route path="*" element={
             <MainLayout>
-              <div className="flex flex-col items-center justify-center min-h-[60vh] text-center px-4">
-                <p className="text-7xl font-black text-gray-100 mb-4">404</p>
-                <h1 className="text-2xl font-bold text-gray-800 mb-2">Page not found</h1>
-                <p className="text-gray-500 mb-6">This page doesn't exist or has been moved.</p>
-                <Link to="/" className="btn-primary">← Back to home</Link>
+              <div className="flex flex-col items-center justify-center min-h-[60vh] text-center px-4 space-y-4">
+                <p className="font-mono tabular-nums text-[44px]/[1.1] font-semibold text-ink-tertiary-light dark:text-ink-tertiary">
+                  404
+                </p>
+                <h1 className="text-[24px]/[1.3] font-semibold text-ink-primary-light dark:text-ink-primary">
+                  Page not found
+                </h1>
+                <p className="text-[15px]/[1.6] text-ink-secondary-light dark:text-ink-secondary">
+                  This page does not exist or has been moved.
+                </p>
+                <Button as={Link} to="/" variant="primary" size="sm">
+                  Back to home
+                </Button>
               </div>
             </MainLayout>
           } />
 
         </Routes>
       </Suspense>
+      </FeedbackProvider>
       </CartProvider>
     </AuthProvider>
   </BrowserRouter>

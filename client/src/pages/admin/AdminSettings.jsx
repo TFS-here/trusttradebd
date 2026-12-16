@@ -1,27 +1,27 @@
 import { useState, useEffect, useCallback } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
 import { adminApi } from '../../api/adminApi';
+import { useFeedback } from '../../context/FeedbackContext';
+import Button from '../../components/ui/Button';
 
 const AdminSettings = () => {
+  const { toast } = useFeedback();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [feedback, setFeedback] = useState(null);
-  
-  const [platformFeePercent, setPlatformFeePercent] = useState(2.5);
+  const [platformFeePercent, setPlatformFeePercent] = useState('2.5');
 
   const fetchSettings = useCallback(async () => {
     setLoading(true);
     try {
       const { data } = await adminApi.getSettings();
       if (data?.data?.settings) {
-        setPlatformFeePercent(data.data.settings.platformFeePercent || 2.5);
+        setPlatformFeePercent(String(data.data.settings.platformFeePercent ?? 2.5));
       }
-    } catch (err) {
-      console.error(err);
+    } catch {
+      toast.error('Failed to load settings');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [toast]);
 
   useEffect(() => {
     fetchSettings();
@@ -30,102 +30,74 @@ const AdminSettings = () => {
   const handleSave = async (e) => {
     e.preventDefault();
     setSaving(true);
-    setFeedback(null);
     try {
       const { data } = await adminApi.updateSettings({
-        platformFeePercent: parseFloat(platformFeePercent)
+        platformFeePercent: parseFloat(platformFeePercent),
       });
-      setFeedback({ type: 'success', msg: data.message || 'Settings saved successfully.' });
       if (data?.data?.settings) {
-        setPlatformFeePercent(data.data.settings.platformFeePercent);
+        setPlatformFeePercent(String(data.data.settings.platformFeePercent));
       }
+      toast.success(data.message || 'Settings saved');
     } catch (err) {
-      setFeedback({ type: 'error', msg: err.response?.data?.message || 'Failed to save settings.' });
+      toast.error(err.response?.data?.message || 'Failed to save settings');
     } finally {
       setSaving(false);
-      setTimeout(() => setFeedback(null), 4000);
     }
   };
 
   return (
-    <div className="p-4 sm:p-6 max-w-3xl mx-auto space-y-6">
-      {/* Header */}
+    <div className="p-4 sm:p-6 max-w-2xl mx-auto space-y-6">
       <div>
-        <p className="section-label mb-1">Admin Tools</p>
-        <h1 className="text-2xl font-bold text-zinc-100">System Settings</h1>
-        <p className="text-sm text-zinc-500 mt-0.5">
-          Configure global platform variables like fees and charges.
+        <h1 className="text-[32px]/[1.2] font-semibold tracking-[-0.01em] text-ink-primary-light dark:text-ink-primary">
+          Settings
+        </h1>
+        <p className="text-[15px]/[1.6] text-ink-secondary-light dark:text-ink-secondary mt-1">
+          Configure the platform escrow release fee
         </p>
       </div>
 
       {loading ? (
-        <div className="h-48 bg-surface-2 rounded-2xl animate-pulse" />
+        <div className="h-44 rounded-md bg-surface-light dark:bg-surface border border-border-hairline-light dark:border-border-hairline" />
       ) : (
-        <motion.div
-          layout
-          className="card rounded-2xl p-6"
+        <form
+          onSubmit={handleSave}
+          className="bg-surface-light dark:bg-surface border border-border-light dark:border-border rounded-md p-6 space-y-5"
         >
-          <form onSubmit={handleSave} className="space-y-6">
-            
-            <div className="space-y-4">
-              <h2 className="text-lg font-semibold text-zinc-200">Financial Settings</h2>
-              
-              <div className="space-y-1.5">
-                <label className="text-sm font-medium text-zinc-400">
-                  TrustTrade Platform Fee (%)
-                </label>
-                <div className="relative">
-                  <input
-                    type="number"
-                    step="0.1"
-                    min="0"
-                    max="100"
-                    required
-                    value={platformFeePercent}
-                    onChange={(e) => setPlatformFeePercent(e.target.value)}
-                    className="input-field pr-12 w-full max-w-md"
-                    placeholder="2.5"
-                  />
-                  <div className="absolute inset-y-0 right-0 flex items-center pr-3">
-                    <span className="text-zinc-500 sm:text-sm" style={{ right: 'calc(100% - 28rem)' }}>
-                      %
-                    </span>
-                  </div>
-                </div>
-                <p className="text-xs text-zinc-500">
-                  This percentage is automatically deducted from the seller's earnings when an order is successfully completed.
-                </p>
-              </div>
+          <div>
+            <label
+              htmlFor="platform-fee-percent"
+              className="block text-[13px]/[1.5] font-medium text-ink-secondary-light dark:text-ink-secondary mb-1.5"
+            >
+              Platform fee percentage
+            </label>
+            <div className="relative max-w-xs">
+              <input
+                id="platform-fee-percent"
+                type="number"
+                step="0.1"
+                min="0"
+                max="100"
+                required
+                value={platformFeePercent}
+                onChange={(e) => setPlatformFeePercent(e.target.value)}
+                placeholder="2.5"
+                className="w-full rounded-sm pl-3.5 pr-9 py-2.5 font-mono tabular-nums text-[15px] bg-surface-light dark:bg-surface-raised border border-border-light dark:border-border text-ink-primary-light dark:text-ink-primary placeholder:text-ink-tertiary-light dark:placeholder:text-ink-tertiary focus:outline-none focus:border-brand-400"
+              />
+              <span className="font-mono text-[14px] text-ink-tertiary-light dark:text-ink-tertiary absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none">
+                %
+              </span>
             </div>
+            <p className="mt-1.5 text-[13px] text-ink-tertiary-light dark:text-ink-tertiary">
+              Deducted from seller payouts when an order transitions to Released.
+            </p>
+          </div>
 
-            <div className="pt-4 border-t border-white/5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <AnimatePresence mode="wait">
-                {feedback ? (
-                  <motion.p
-                    initial={{ opacity: 0, x: -10 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0 }}
-                    className={`text-sm font-medium ${
-                      feedback.type === 'error' ? 'text-rose-400' : 'text-emerald-400'
-                    }`}
-                  >
-                    {feedback.msg}
-                  </motion.p>
-                ) : (
-                  <div />
-                )}
-              </AnimatePresence>
-              
-              <button
-                type="submit"
-                disabled={saving}
-                className="btn-primary px-6 py-2.5 text-sm"
-              >
-                {saving ? 'Saving…' : 'Save Changes'}
-              </button>
-            </div>
-          </form>
-        </motion.div>
+          <div className="pt-4 border-t border-border-hairline-light dark:border-border-hairline flex justify-end">
+            <Button type="submit" variant="primary" loading={saving}>
+              Save changes
+            </Button>
+          </div>
+        </form>
       )}
     </div>
   );

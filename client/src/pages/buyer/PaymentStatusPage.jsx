@@ -1,91 +1,48 @@
-import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { motion } from 'framer-motion';
+import { AlertCircle, CheckCircle2 } from 'lucide-react';
+import Button from '../../components/ui/Button';
 
 const PaymentStatusPage = () => {
   const location = useLocation();
   const isSuccess = location.pathname.includes('success');
 
-  // Simple unmount/mount effect for confetti-like particles
-  const [particles, setParticles] = useState([]);
-
-  useEffect(() => {
-    if (isSuccess) {
-      const newParticles = Array.from({ length: 30 }).map((_, i) => ({
-        id: i,
-        x: Math.random() * 100,
-        y: Math.random() * 100,
-        scale: Math.random() * 1.5 + 0.5,
-        rotation: Math.random() * 360,
-      }));
-      setParticles(newParticles);
-    }
-  }, [isSuccess]);
-
   return (
-    <div className="min-h-[80vh] flex items-center justify-center relative overflow-hidden px-4">
-      
-      {/* Background glow */}
-      <div className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] h-[500px] rounded-full blur-[100px] pointer-events-none opacity-20
-                      ${isSuccess ? 'bg-emerald-500' : 'bg-rose-500'}`} />
-
-      {/* Confetti Particles */}
-      {isSuccess && particles.map(p => (
-        <motion.div
-          key={p.id}
-          className="absolute w-2 h-2 rounded-full bg-emerald-400"
-          initial={{ top: '100%', left: `${p.x}%`, scale: 0, rotate: 0, opacity: 1 }}
-          animate={{
-            top: `${p.y}%`,
-            scale: p.scale,
-            rotate: p.rotation,
-            opacity: 0,
-          }}
-          transition={{ duration: 2 + Math.random() * 2, ease: "easeOut", delay: Math.random() * 0.5 }}
-        />
-      ))}
-
-      <motion.div 
-        initial={{ opacity: 0, scale: 0.9, y: 20 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="card-glass rounded-3xl p-10 max-w-md w-full text-center relative z-10 border border-white/10"
-      >
-        
-        {/* Icon */}
-        <div className="flex justify-center mb-6">
-          <motion.div 
-            initial={{ scale: 0 }}
-            animate={{ scale: 1 }}
-            transition={{ type: "spring", stiffness: 200, damping: 15, delay: 0.2 }}
-            className={`w-24 h-24 rounded-full flex items-center justify-center text-5xl border shadow-xl
-                        ${isSuccess 
-                          ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400 shadow-emerald-500/20' 
-                          : 'bg-rose-500/10 border-rose-500/30 text-rose-400 shadow-rose-500/20'}`}
-          >
-            {isSuccess ? '' : ''}
-          </motion.div>
+    <div className="min-h-[75vh] flex items-center justify-center px-4 py-12">
+      <div className="w-full max-w-md bg-surface-light dark:bg-surface border border-border-light dark:border-border rounded-md p-8 text-center space-y-5">
+        <div
+          className={`w-12 h-12 rounded-md mx-auto flex items-center justify-center border ${
+            isSuccess
+              ? 'border-brand-light-500/40 dark:border-brand-500/40 text-brand-light-500 dark:text-brand-400'
+              : 'border-status-hold-light dark:border-status-hold text-status-hold-light dark:text-[#D17B84]'
+          }`}
+        >
+          {isSuccess ? (
+            <CheckCircle2 aria-hidden="true" className="w-6 h-6" strokeWidth={1.5} />
+          ) : (
+            <AlertCircle aria-hidden="true" className="w-6 h-6" strokeWidth={1.5} />
+          )}
         </div>
 
-        <h1 className="text-3xl font-extrabold text-white mb-3">
-          {isSuccess ? 'Congratulations!' : 'Payment Failed'}
-        </h1>
-        
-        <p className="text-zinc-400 text-sm mb-8 leading-relaxed">
-          {isSuccess 
-            ? "Your transaction with SSLCommerz was successful. The funds have been securely added to your TrustTrade BD wallet." 
-            : "We couldn't process your payment. It might have been cancelled or the transaction was declined. No funds were deducted."}
-        </p>
-
-        <div className="space-y-3">
-          <Link to="/wallet" className="btn-primary w-full py-3.5 text-base font-semibold block">
-            {isSuccess ? 'View Wallet Balance' : 'Try Again'}
-          </Link>
-          <Link to="/" className="block text-zinc-500 hover:text-zinc-300 text-sm font-medium transition-colors py-2">
-            Back to Home
-          </Link>
+        <div className="space-y-2">
+          <h1 className="text-[24px]/[1.3] font-semibold text-ink-primary-light dark:text-ink-primary">
+            {isSuccess ? 'Wallet deposit completed' : 'Payment was not completed'}
+          </h1>
+          <p className="text-[15px]/[1.6] text-ink-secondary-light dark:text-ink-secondary">
+            {isSuccess
+              ? 'Your SSLCommerz payment has cleared and the funds are now available in your TrustTrade BD wallet.'
+              : 'The payment was cancelled or declined before clearing. No funds were deducted from your account.'}
+          </p>
         </div>
 
-      </motion.div>
+        <div className="space-y-2.5 pt-2">
+          <Button as={Link} to="/wallet" variant="primary" className="w-full">
+            {isSuccess ? 'View wallet balance' : 'Return to wallet'}
+          </Button>
+          <Button as={Link} to="/" variant="ghost" className="w-full">
+            Back to marketplace
+          </Button>
+        </div>
+      </div>
     </div>
   );
 };

@@ -53,10 +53,17 @@ class PathaoService {
    * @param {Object} seller - The seller's details (for pickup info, if needed)
    */
   async createConsignment(order, seller) {
-    // ── Bypass Option for Sandbox ──
-    if (process.env.PATHAO_BYPASS === 'true') {
+    const isUnconfiguredDev =
+      process.env.NODE_ENV !== 'production' &&
+      (!this.storeId ||
+        !this.clientId ||
+        String(this.storeId).startsWith('your_') ||
+        String(this.clientId).startsWith('your_'));
+
+    // ── Bypass Option for Sandbox / Dev without live Pathao credentials ──
+    if (process.env.PATHAO_BYPASS === 'true' || isUnconfiguredDev) {
       console.log(`[Pathao Bypass] Simulating consignment for Order ${order._id}`);
-      return `MOCK-${order._id.toString().slice(-6)}-${Date.now().toString().slice(-4)}`;
+      return `MOCK-${order._id.toString().slice(-6).toUpperCase()}-${Date.now().toString().slice(-4)}`;
     }
 
     if (!this.storeId) {

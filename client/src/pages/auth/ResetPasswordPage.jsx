@@ -1,20 +1,21 @@
-import LogoIcon from '../../components/brand/LogoIcon';
 import { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
+import { CheckCircle2 } from 'lucide-react';
 import { api } from '../../context/AuthContext';
+import LogoIcon from '../../components/brand/LogoIcon';
+import Button from '../../components/ui/Button';
+import OtpInput from '../../components/ui/OtpInput';
 
 const ResetPasswordPage = () => {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [form, setForm] = useState({ 
-    email: location.state?.email || '', 
-    otp: '', 
-    newPassword: '', 
-    confirmPassword: '' 
+  const [form, setForm] = useState({
+    email: location.state?.email || '',
+    otp: '',
+    newPassword: '',
+    confirmPassword: '',
   });
-  
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [loading, setLoading] = useState(false);
@@ -22,132 +23,160 @@ const ResetPasswordPage = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    
-    if (!form.email || !form.otp) {
-      setError('Email and reset code are required.');
+
+    if (!form.email || form.otp.length < 6) {
+      setError('Enter your email and the 6-digit reset code');
       return;
     }
-    
     if (form.newPassword.length < 8) {
-      setError('Password must be at least 8 characters.');
+      setError('Password needs at least 8 characters');
       return;
     }
     if (!/(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/.test(form.newPassword)) {
-      setError('Password must contain uppercase, lowercase, and a number.');
+      setError('Include uppercase, lowercase, and at least one number');
       return;
     }
     if (form.newPassword !== form.confirmPassword) {
-      setError('Passwords do not match.');
+      setError('Passwords do not match');
       return;
     }
 
     setLoading(true);
     setSuccess('');
-    
+
     try {
-      const { data } = await api.post(`/auth/reset-password`, { 
-        email: form.email, 
-        otp: form.otp, 
-        newPassword: form.newPassword 
+      const { data } = await api.post('/auth/reset-password', {
+        email: form.email,
+        otp: form.otp,
+        newPassword: form.newPassword,
       });
-      setSuccess(data.message);
-      setTimeout(() => navigate('/login'), 2500);
+      setSuccess(data.message || 'Password updated. Redirecting to sign in.');
+      setTimeout(() => navigate('/login'), 1800);
     } catch (err) {
-      setError(err.response?.data?.message || 'Invalid or expired reset code.');
+      setError(err.response?.data?.message || 'Invalid or expired reset code');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4">
-      <div className="w-full max-w-md space-y-8">
-        <div className="text-center space-y-2">
-          <Link to="/" className="inline-flex items-center gap-2.5 mb-4 group">
-            <LogoIcon size="lg" />
-            <div className="flex flex-col items-start leading-none">
-              <span className="font-extrabold text-xl tracking-tight text-white">TrustTrade</span>
-              <span className="text-[9px] font-bold tracking-[0.25em] uppercase text-amber-400/80">Bangladesh</span>
-            </div>
+    <div className="min-h-screen bg-canvas-light dark:bg-canvas flex items-center justify-center px-4 py-12">
+      <div className="w-full max-w-md space-y-6">
+        <div className="space-y-2">
+          <Link to="/" className="inline-flex items-center gap-2 mb-3">
+            <LogoIcon size="md" />
+            <span className="font-semibold text-[16px] tracking-tight text-ink-primary-light dark:text-ink-primary">
+              TrustTrade BD
+            </span>
           </Link>
-          <h1 className="text-3xl font-bold text-zinc-100 tracking-tight">Choose New Password</h1>
-          <p className="text-zinc-400">Enter your 6-digit code and new password.</p>
+          <h1 className="text-[32px]/[1.2] font-semibold tracking-[-0.01em] text-ink-primary-light dark:text-ink-primary">
+            Choose new password
+          </h1>
+          <p className="text-[15px]/[1.6] text-ink-secondary-light dark:text-ink-secondary">
+            Enter the 6-digit code from your email and choose a new password.
+          </p>
         </div>
 
-        <div className="card p-8 rounded-3xl relative overflow-hidden">
-          <div className="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-violet-500 to-emerald-400" />
-          
+        <div className="bg-surface-light dark:bg-surface border border-border-light dark:border-border rounded-md p-6">
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-sm font-medium text-zinc-300 mb-1.5">Email address</label>
-              <input 
-                type="email" 
-                value={form.email} 
-                onChange={e => setForm({ ...form, email: e.target.value })}
-                className={`input ${error ? 'border-rose-500/50 focus:ring-rose-500/20' : ''}`}
+              <label
+                htmlFor="reset-email"
+                className="block text-[13px]/[1.5] font-medium text-ink-secondary-light dark:text-ink-secondary mb-1.5"
+              >
+                Email address
+              </label>
+              <input
+                id="reset-email"
+                type="email"
+                value={form.email}
+                onChange={(e) => setForm({ ...form, email: e.target.value })}
                 placeholder="you@example.com"
-                readOnly={!!location.state?.email}
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-zinc-300 mb-1.5">6-Digit Reset Code</label>
-              <input 
-                type="text" 
-                value={form.otp} 
-                onChange={e => setForm({ ...form, otp: e.target.value })}
-                className={`input font-mono tracking-widest ${error ? 'border-rose-500/50 focus:ring-rose-500/20' : ''}`}
-                placeholder="123456"
-                maxLength="6"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-zinc-300 mb-1.5">New password</label>
-              <input 
-                type="password" 
-                value={form.newPassword} 
-                onChange={e => setForm({ ...form, newPassword: e.target.value })}
-                className={`input ${error ? 'border-rose-500/50 focus:ring-rose-500/20' : ''}`}
-                placeholder="••••••••"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-zinc-300 mb-1.5">Confirm new password</label>
-              <input 
-                type="password" 
-                value={form.confirmPassword} 
-                onChange={e => setForm({ ...form, confirmPassword: e.target.value })}
-                className={`input ${error ? 'border-rose-500/50 focus:ring-rose-500/20' : ''}`}
-                placeholder="••••••••"
+                readOnly={Boolean(location.state?.email)}
+                className="w-full rounded-sm px-3.5 py-2.5 text-[15px] bg-surface-light dark:bg-surface-raised border border-border-light dark:border-border text-ink-primary-light dark:text-ink-primary placeholder:text-ink-tertiary-light dark:placeholder:text-ink-tertiary focus:outline-none focus:border-brand-400 read-only:opacity-75"
               />
             </div>
 
-            <AnimatePresence>
-              {error && (
-                <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-                  className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-sm">
-                  {error}
-                </motion.div>
-              )}
-              {success && (
-                <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-                  className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-sm">
-                  {success}
-                </motion.div>
-              )}
-            </AnimatePresence>
+            <div>
+              <span className="block text-[13px]/[1.5] font-medium text-ink-secondary-light dark:text-ink-secondary mb-2">
+                6-digit reset code
+              </span>
+              <OtpInput
+                value={form.otp}
+                onChange={(otp) => setForm({ ...form, otp })}
+                disabled={loading || Boolean(success)}
+              />
+            </div>
 
-            <button type="submit" disabled={loading} className="btn-primary w-full py-2.5 mt-2">
-              {loading ? (
-                <span className="flex items-center justify-center gap-2">
-                  <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                  </svg>
-                  Resetting...
-                </span>
-              ) : 'Reset password'}
-            </button>
+            <div>
+              <label
+                htmlFor="reset-new-pw"
+                className="block text-[13px]/[1.5] font-medium text-ink-secondary-light dark:text-ink-secondary mb-1.5"
+              >
+                New password
+              </label>
+              <input
+                id="reset-new-pw"
+                type="password"
+                autoComplete="new-password"
+                value={form.newPassword}
+                onChange={(e) => setForm({ ...form, newPassword: e.target.value })}
+                placeholder="At least 8 characters"
+                className="w-full rounded-sm px-3.5 py-2.5 text-[15px] bg-surface-light dark:bg-surface-raised border border-border-light dark:border-border text-ink-primary-light dark:text-ink-primary placeholder:text-ink-tertiary-light dark:placeholder:text-ink-tertiary focus:outline-none focus:border-brand-400"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="reset-confirm-pw"
+                className="block text-[13px]/[1.5] font-medium text-ink-secondary-light dark:text-ink-secondary mb-1.5"
+              >
+                Confirm new password
+              </label>
+              <input
+                id="reset-confirm-pw"
+                type="password"
+                autoComplete="new-password"
+                value={form.confirmPassword}
+                onChange={(e) => setForm({ ...form, confirmPassword: e.target.value })}
+                placeholder="Repeat new password"
+                className="w-full rounded-sm px-3.5 py-2.5 text-[15px] bg-surface-light dark:bg-surface-raised border border-border-light dark:border-border text-ink-primary-light dark:text-ink-primary placeholder:text-ink-tertiary-light dark:placeholder:text-ink-tertiary focus:outline-none focus:border-brand-400"
+              />
+            </div>
+
+            {error && (
+              <p
+                role="alert"
+                className="text-[13px] text-status-hold-light dark:text-[#D17B84] border border-status-hold-light dark:border-status-hold rounded-sm px-3.5 py-2.5"
+              >
+                {error}
+              </p>
+            )}
+
+            {success && (
+              <div className="flex items-center gap-2 border border-brand-light-500/40 dark:border-brand-500/40 rounded-sm px-3.5 py-2.5 text-[13px] text-ink-primary-light dark:text-ink-primary">
+                <CheckCircle2
+                  aria-hidden="true"
+                  className="w-4 h-4 text-brand-light-500 dark:text-brand-400 shrink-0"
+                  strokeWidth={1.5}
+                />
+                <span>{success}</span>
+              </div>
+            )}
+
+            <Button type="submit" variant="primary" loading={loading} className="w-full py-2.5">
+              {loading ? 'Updating password' : 'Update password'}
+            </Button>
           </form>
+
+          <p className="mt-5 pt-5 border-t border-border-hairline-light dark:border-border-hairline text-center text-[13px] text-ink-secondary-light dark:text-ink-secondary">
+            <Link
+              to="/login"
+              className="text-brand-light-500 dark:text-brand-400 font-medium hover:underline"
+            >
+              Back to sign in
+            </Link>
+          </p>
         </div>
       </div>
     </div>
