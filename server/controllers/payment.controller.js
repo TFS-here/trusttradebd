@@ -65,15 +65,32 @@ const handleIPN = async (req, res, next) => {
  */
 const handleSuccess = async (req, res) => {
   const clientUrl = getTrustedPrimaryClientUrl();
+  const orderId = req.body?.value_a;
+  const redirectBase =
+    orderId && mongoose.isValidObjectId(orderId)
+      ? `${clientUrl}/orders/${orderId}`
+      : `${clientUrl}/orders`;
+
   try {
-    const orderId = req.body?.value_a;
-    if (orderId && mongoose.isValidObjectId(orderId)) {
-      return res.redirect(`${clientUrl}/orders/${orderId}?payment=success`);
+    const { val_id, tran_id } = req.body || {};
+    if (
+      typeof val_id === 'string' &&
+      val_id.trim() &&
+      typeof tran_id === 'string' &&
+      tran_id.trim()
+    ) {
+      const result = await PaymentService.processIpnWebhook({
+        val_id: val_id.trim(),
+        tran_id: tran_id.trim(),
+      });
+      if (!result?.success) {
+        return res.redirect(`${redirectBase}?payment=failed`);
+      }
     }
-    return res.redirect(`${clientUrl}/orders?payment=success`);
+    return res.redirect(`${redirectBase}?payment=success`);
   } catch (err) {
-    console.error('[PaymentController] Success redirect error:', err.message);
-    return res.redirect(`${clientUrl}/orders?payment=success`);
+    console.error('[PaymentController] Success processing error:', err.message);
+    return res.redirect(`${redirectBase}?payment=failed`);
   }
 };
 

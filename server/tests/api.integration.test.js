@@ -377,4 +377,98 @@ describe('End-to-End Wallet Order, Escrow, Cancel & Dispute Flows', () => {
     expect(second.body.data.tran_id).toBe('TTBD_TEST_1');
     expect(initiateSpy).toHaveBeenCalledTimes(1);
   });
+
+  test('POST /api/payment/success verifies val_id and settles pending SSLCommerz order into LOCKED escrow', async () => {
+    const PaymentService = require('../services/payment.service');
+    const env = require('../config/env');
+
+    const seller = await registerAndLogin({
+      name: 'Gateway Seller',
+      email: 'gw.seller@test.bd',
+      role: 'seller',
+    });
+    const buyer = await registerAndLogin({
+      name: 'Gateway Buyer',
+      email: 'gw.buyer@test.bd',
+      role: 'buyer',
+    });
+    const prod = await Product.create({
+      title: 'Mechanical Mouse',
+      description: 'Wireless ergonomic gaming mouse',
+      price: 1500,
+      category: 'electronics',
+      stock: 4,
+      seller: seller.userId,
+    });
+
+    const pendingOrder = await Order.create({
+      buyer: buyer.userId,
+      seller: seller.userId,
+      items: [{ product: prod._id, title: prod.title, price: 1500, quantity: 1 }],
+      totalAmount: 1500,
+      platformFee: 37.5,
+      sellerReceives: 1462.5,
+      paymentMethod: 'sslcommerz',
+      paymentStatus: 'PENDING',
+      escrowStatus: 'PENDING_PAYMENT',
+      sslcommerz: { tran_id: 'TTBD_GATEWAY_OK_1' },
+    });
+
+    jest.spyOn(PaymentService, 'verifyPaymentWithSSLCommerz').mockResolvedValueOnce({
+      status: 'VALID',
+      tran_id: 'TTBD_GATEWAY_OK_1',
+      amount: '1500.00',
+      currency_type: 'BDT',
+      store_id: env.SSLC.STORE_ID,
+    });
+
+    const res = await request(app)
+      .post('/api/payment/success')
+      .send({
+        value_a: pendingOrder._id.toString(),
+        tran_id: 'TTBD_GATEWAY_OK_1',
+        val_id: 'VAL_GW_OK_1',
+      });
+
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toContain(`/orders/${pendingOrder._id}?payment=success`);
+
+    const settled = await Order.findById(pendingOrder._id);
+    expect(settled.paymentStatus).toBe('ESCROWED');
+    expect(settled.escrowStatus).toBe('LOCKED');
+    expect(settled.sslcommerz.val_id).toBe('VAL_GW_OK_1');
+  });
+
+  test('POST /api/wallet/deposit returns clear config error when SSLCommerz gateway rejects init without credentials', async () => {
+    const SSLCommerzPayment = require('sslcommerz-lts');
+    const env = require('../config/env');
+    const prevStoreId = env.SSLC.STORE_ID;
+    const prevStorePasswd = env.SSLC.STORE_PASSWD;
+
+    const buyer = await registerAndLogin({
+      name: 'Wallet Tester',
+      email: 'wallet.tester@test.bd',
+      role: 'buyer',
+    });
+
+    jest.spyOn(SSLCommerzPayment.prototype, 'init').mockResolvedValueOnce({
+      status: 'FAILED',
+      failedreason: 'Invalid Store ID or Password',
+    });
+
+    env.SSLC.STORE_ID = '';
+    env.SSLC.STORE_PASSWD = '';
+    try {
+      const res = await request(app)
+        .post('/api/wallet/deposit')
+        .set('Authorization', `Bearer ${buyer.token}`)
+        .send({ amount: 500 });
+
+      expect(res.status).toBe(500);
+      expect(res.body.message).toMatch(/not configured on the server/i);
+    } finally {
+      env.SSLC.STORE_ID = prevStoreId;
+      env.SSLC.STORE_PASSWD = prevStorePasswd;
+    }
+  });
 });

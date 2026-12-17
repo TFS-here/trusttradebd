@@ -8,6 +8,13 @@ const ApiError = require('../utils/apiError');
 const env = require('../config/env');
 const { sendOrderConfirmationEmail } = require('../utils/sendEmail');
 const { resolveSafeApiCallbackUrl, getTrustedPrimaryClientUrl } = require('../utils/urlSecurity');
+const {
+  formatCustomerName,
+  formatCustomerEmail,
+  formatCustomerPhone,
+  formatPostcode,
+  extractSafeGatewayReason,
+} = require('../utils/sslcommerzHelpers');
 
 const VALIDATION_URL_SANDBOX = 'https://sandbox.sslcommerz.com/validator/api/validationserverAPI.php';
 const VALIDATION_URL_LIVE = 'https://securepay.sslcommerz.com/validator/api/validationserverAPI.php';
@@ -97,22 +104,22 @@ class PaymentService {
       product_name: order.items.map((i) => i.title).join(', ').substring(0, 255),
       product_category: 'Marketplace',
       product_profile: 'physical-goods',
-      cus_name: buyer?.name || 'TrustTrade Buyer',
-      cus_email: buyer?.email || 'buyer@trusttrade.bd',
+      cus_name: formatCustomerName(buyer?.name, 'TrustTrade Buyer'),
+      cus_email: formatCustomerEmail(buyer?.email, 'buyer@trusttrade.bd'),
       cus_add1: order.shippingAddress?.address || 'Dhaka',
       cus_add2: order.shippingAddress?.district || 'Dhaka',
       cus_city: order.shippingAddress?.city || 'Dhaka',
       cus_state: order.shippingAddress?.district || 'Dhaka',
-      cus_postcode: order.shippingAddress?.postalCode || '1000',
+      cus_postcode: formatPostcode(order.shippingAddress?.postalCode, '1000'),
       cus_country: 'Bangladesh',
-      cus_phone: order.shippingAddress?.phone || buyer?.phone || '01700000000',
-      cus_fax: order.shippingAddress?.phone || '01700000000',
-      ship_name: order.shippingAddress?.fullName || buyer?.name || 'Buyer',
+      cus_phone: formatCustomerPhone(order.shippingAddress?.phone || buyer?.phone, '01700000000'),
+      cus_fax: formatCustomerPhone(order.shippingAddress?.phone || buyer?.phone, '01700000000'),
+      ship_name: formatCustomerName(order.shippingAddress?.fullName || buyer?.name, 'Buyer'),
       ship_add1: order.shippingAddress?.address || 'Dhaka',
       ship_add2: order.shippingAddress?.district || 'Dhaka',
       ship_city: order.shippingAddress?.city || 'Dhaka',
       ship_state: order.shippingAddress?.district || 'Dhaka',
-      ship_postcode: order.shippingAddress?.postalCode || 1000,
+      ship_postcode: formatPostcode(order.shippingAddress?.postalCode, '1000'),
       ship_country: 'Bangladesh',
       value_a: order._id.toString(),
       value_b: order.buyer.toString(),
@@ -128,8 +135,29 @@ class PaymentService {
     const apiResponse = await sslcz.init(sslData);
 
     if (!apiResponse?.GatewayPageURL) {
-      console.error('[PaymentService] SSLCommerz init failed:', apiResponse);
-      throw ApiError.internal('Payment gateway initialisation failed. Please try again.');
+      console.error('[PaymentService] SSLCommerz init failed:', {
+        status: apiResponse?.status,
+        failedreason: apiResponse?.failedreason,
+        message: apiResponse?.message,
+        storeConfigured: Boolean(env.SSLC.STORE_ID && env.SSLC.STORE_PASSWD),
+        isSandbox: env.SSLC.IS_SANDBOX,
+        callbackBase: effectiveApiUrl,
+      });
+      if (!env.SSLC.STORE_ID || !env.SSLC.STORE_PASSWD) {
+        throw ApiError.internal(
+          'SSLCommerz payment gateway is not configured on the server (missing store credentials).'
+        );
+      }
+      const gatewayReason = extractSafeGatewayReason(
+        apiResponse,
+        env.SSLC.STORE_ID,
+        env.SSLC.STORE_PASSWD
+      );
+      throw ApiError.internal(
+        gatewayReason
+          ? `Payment gateway initialisation failed: ${gatewayReason}`
+          : 'Payment gateway initialisation failed. Please verify SSLCommerz credentials and sandbox setting.'
+      );
     }
 
     order.sslcommerz = {

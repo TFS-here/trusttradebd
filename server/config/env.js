@@ -1,6 +1,19 @@
 const dotenv = require('dotenv');
 dotenv.config();
 
+const parseBooleanEnv = (value) => {
+  const normalized = String(value || '').trim().toLowerCase();
+  return normalized === 'true' || normalized === '1' || normalized === 'yes';
+};
+
+const vercelHost = String(
+  process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL || ''
+)
+  .trim()
+  .replace(/^https?:\/\//i, '')
+  .replace(/\/+$/, '');
+const inferredVercelUrl = vercelHost ? `https://${vercelHost}` : '';
+
 const env = {
   NODE_ENV: process.env.NODE_ENV || 'development',
   PORT: parseInt(process.env.PORT, 10) || 5000,
@@ -13,8 +26,8 @@ const env = {
   JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || '7d',
   
   // Client & Server URLs
-  CLIENT_URL: process.env.CLIENT_URL || 'http://localhost:3000',
-  API_URL: process.env.API_URL || 'http://localhost:5000',
+  CLIENT_URL: String(process.env.CLIENT_URL || '').trim() || inferredVercelUrl || 'http://localhost:3000',
+  API_URL: String(process.env.API_URL || '').trim() || inferredVercelUrl || 'http://localhost:5000',
   
   // Rate Limiting
   RATE_LIMIT_WINDOW_MS: parseInt(process.env.RATE_LIMIT_WINDOW_MS, 10) || 15 * 60 * 1000,
@@ -22,9 +35,11 @@ const env = {
   
   // SSLCommerz Payment Gateway
   SSLC: {
-    STORE_ID: process.env.SSLC_STORE_ID || '',
-    STORE_PASSWD: process.env.SSLC_STORE_PASSWD || '',
-    IS_SANDBOX: process.env.SSLC_IS_SANDBOX === 'true' || process.env.SSLCOMMERZ_IS_SANDBOX === 'true',
+    STORE_ID: String(process.env.SSLC_STORE_ID || '').trim(),
+    STORE_PASSWD: String(process.env.SSLC_STORE_PASSWD || '').trim(),
+    IS_SANDBOX:
+      parseBooleanEnv(process.env.SSLC_IS_SANDBOX) ||
+      parseBooleanEnv(process.env.SSLCOMMERZ_IS_SANDBOX),
   },
   
   // Pathao Courier

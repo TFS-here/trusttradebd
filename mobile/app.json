@@ -8,8 +8,7 @@
     "scheme": "trusttrade",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "bundleIdentifier": "com.trusttradebd.app",
-      "icon": "./assets/expo.icon"
+      "bundleIdentifier": "com.trusttradebd.app"
     },
     "android": {
       "package": "com.trusttradebd.app",
@@ -19,7 +18,10 @@
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
     },
     "web": {
       "output": "single",
@@ -33,7 +35,7 @@
         {
           "backgroundColor": "#0D110F",
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76
+          "imageWidth": 112
         }
       ],
       [
@@ -57,6 +59,17 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
-    }
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "cb66bd71-1593-4392-9b91-d59645e1cfc9"
+      }
+    },
+    "owner": "tfs01010011"
   }
 }

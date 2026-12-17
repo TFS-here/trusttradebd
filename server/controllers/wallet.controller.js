@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const https = require('https');
 const mongoose = require('mongoose');
 const User = require('../models/User.model');
 const Transaction = require('../models/Transaction.model');
@@ -7,12 +8,48 @@ const ApiError = require('../utils/apiError');
 const SSLCommerzPayment = require('sslcommerz-lts');
 const env = require('../config/env');
 const { resolveSafeApiCallbackUrl, getTrustedPrimaryClientUrl } = require('../utils/urlSecurity');
-
-const store_id = env.SSLC.STORE_ID;
-const store_passwd = env.SSLC.STORE_PASSWD;
-const is_live = !env.SSLC.IS_SANDBOX;
+const {
+  formatCustomerName,
+  formatCustomerEmail,
+  formatCustomerPhone,
+  extractSafeGatewayReason,
+} = require('../utils/sslcommerzHelpers');
 
 const TRAN_ID_REGEX = /^[A-Za-z0-9_-]{8,80}$/;
+
+const querySSLCommerzByTranIdGet = (tranId, storeId, storePasswd, isLive) =>
+  new Promise((resolve, reject) => {
+    const baseUrl = isLive
+      ? 'https://securepay.sslcommerz.com/validator/api/merchantTransIDvalidationAPI.php'
+      : 'https://sandbox.sslcommerz.com/validator/api/merchantTransIDvalidationAPI.php';
+    const params = new URLSearchParams({
+      tran_id: tranId,
+      store_id: storeId,
+      store_passwd: storePasswd,
+      v: '1',
+      format: 'json',
+    });
+
+    const req = https.get(`${baseUrl}?${params.toString()}`, { timeout: 15000 }, (res) => {
+      let body = '';
+      res.on('data', (chunk) => {
+        body += chunk;
+      });
+      res.on('end', () => {
+        try {
+          resolve(JSON.parse(body));
+        } catch (err) {
+          reject(new Error(`Invalid JSON from SSLCommerz tran_id validator: ${err.message}`));
+        }
+      });
+    });
+
+    req.on('error', reject);
+    req.on('timeout', () => {
+      req.destroy();
+      reject(new Error('SSLCommerz tran_id validation request timed out (15s).'));
+    });
+  });
 
 /**
  * GET /api/wallet/balance
@@ -87,28 +124,31 @@ const deposit = async (req, res, next) => {
       product_name: 'Wallet Deposit',
       product_category: 'Finance',
       product_profile: 'general',
-      cus_name: req.user.name || 'User',
-      cus_email: req.user.email || 'user@example.com',
+      cus_name: formatCustomerName(req.user.name, 'User'),
+      cus_email: formatCustomerEmail(req.user.email, 'user@example.com'),
       cus_add1: 'Dhaka',
       cus_add2: 'Dhaka',
       cus_city: 'Dhaka',
       cus_state: 'Dhaka',
       cus_postcode: '1000',
       cus_country: 'Bangladesh',
-      cus_phone: req.user.phone || '01700000000',
+      cus_phone: formatCustomerPhone(req.user.phone, '01700000000'),
       cus_fax: '01700000000',
-      ship_name: req.user.name || 'User',
+      ship_name: formatCustomerName(req.user.name, 'User'),
       ship_add1: 'Dhaka',
       ship_add2: 'Dhaka',
       ship_city: 'Dhaka',
       ship_state: 'Dhaka',
-      ship_postcode: 1000,
+      ship_postcode: '1000',
       ship_country: 'Bangladesh',
       value_a: req.user._id.toString(),
       value_b: rounded.toString(),
     };
 
-    const sslcz = new SSLCommerzPayment(store_id, store_passwd, is_live);
+    const storeId = env.SSLC.STORE_ID;
+    const storePasswd = env.SSLC.STORE_PASSWD;
+    const isLive = !env.SSLC.IS_SANDBOX;
+    const sslcz = new SSLCommerzPayment(storeId, storePasswd, isLive);
 
     try {
       const apiResponse = await sslcz.init(data);
@@ -118,9 +158,29 @@ const deposit = async (req, res, next) => {
           data: { GatewayPageURL: apiResponse.GatewayPageURL, tran_id },
         });
       }
+      console.error('[Wallet] SSLCommerz init failed:', {
+        status: apiResponse?.status,
+        failedreason: apiResponse?.failedreason,
+        message: apiResponse?.message,
+        storeConfigured: Boolean(storeId && storePasswd),
+        isSandbox: env.SSLC.IS_SANDBOX,
+        callbackBase: effectiveApiUrl,
+      });
       depositDoc.status = 'FAILED';
       await depositDoc.save();
-      return next(ApiError.internal('Failed to generate payment gateway URL.'));
+      if (!storeId || !storePasswd) {
+        return next(
+          ApiError.internal('SSLCommerz payment gateway is not configured on the server (missing store credentials).')
+        );
+      }
+      const gatewayReason = extractSafeGatewayReason(apiResponse, storeId, storePasswd);
+      return next(
+        ApiError.internal(
+          gatewayReason
+            ? `Failed to generate payment gateway URL: ${gatewayReason}`
+            : 'Failed to generate payment gateway URL. Please verify SSLCommerz credentials and sandbox setting.'
+        )
+      );
     } catch (err) {
       depositDoc.status = 'FAILED';
       await depositDoc.save().catch(() => {});
@@ -159,10 +219,28 @@ const verifyAndSettleDeposit = async ({ tran_id, val_id }) => {
     return { ok: false, reason: 'not_pending' };
   }
 
-  const sslcz = new SSLCommerzPayment(store_id, store_passwd, is_live);
-  const validationResponse = await sslcz.transactionQueryByTransactionId({
+  const storeId = env.SSLC.STORE_ID;
+  const storePasswd = env.SSLC.STORE_PASSWD;
+  const isLive = !env.SSLC.IS_SANDBOX;
+  const sslcz = new SSLCommerzPayment(storeId, storePasswd, isLive);
+  let validationResponse = await sslcz.transactionQueryByTransactionId({
     tran_id: depositRecord.tran_id,
   });
+
+  // sslcommerz-lts's fetch.js hardcodes POST even on GET validator endpoints;
+  // fall back to a clean HTTPS GET if the library call did not return element[].
+  if (!Array.isArray(validationResponse?.element)) {
+    try {
+      validationResponse = await querySSLCommerzByTranIdGet(
+        depositRecord.tran_id,
+        storeId,
+        storePasswd,
+        isLive
+      );
+    } catch (fallbackErr) {
+      console.error('[Wallet] SSLCommerz tran_id fallback GET failed:', fallbackErr.message);
+    }
+  }
 
   const elements = Array.isArray(validationResponse?.element)
     ? validationResponse.element
@@ -183,7 +261,7 @@ const verifyAndSettleDeposit = async ({ tran_id, val_id }) => {
       return false;
     }
 
-    if (el.store_id && store_id && el.store_id !== store_id) {
+    if (el.store_id && storeId && el.store_id !== storeId) {
       return false;
     }
 

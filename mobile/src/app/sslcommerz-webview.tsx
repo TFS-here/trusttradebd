@@ -166,6 +166,7 @@ export default function SSLCommerzWebViewScreen() {
 
       <WebView
         source={{ uri: safeGatewayUrl }}
+        originWhitelist={['https://*', 'http://*', 'about:blank', 'about:srcdoc']}
         onLoadStart={() => setLoadingPage(true)}
         onLoadEnd={() => setLoadingPage(false)}
         onNavigationStateChange={(navState: WebViewNavigation): void => {
@@ -174,11 +175,20 @@ export default function SSLCommerzWebViewScreen() {
         onShouldStartLoadWithRequest={(request: WebViewNavigation): boolean => {
           const intercepted = inspectUrlForCallback(request.url);
           if (intercepted) return false;
+          const trimmed = request.url.trim();
+          if (trimmed === 'about:blank' || trimmed === 'about:srcdoc') {
+            return true;
+          }
           const safe = getSafeExternalUrl(request.url);
           return Boolean(safe);
         }}
         javaScriptEnabled
         domStorageEnabled
+        javaScriptCanOpenWindowsAutomatically
+        setSupportMultipleWindows={false}
+        thirdPartyCookiesEnabled
+        sharedCookiesEnabled
+        mixedContentMode="compatibility"
         startInLoadingState
         style={styles.webview}
       />
