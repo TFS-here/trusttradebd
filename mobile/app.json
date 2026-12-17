@@ -1,0 +1,62 @@
+{
+  "expo": {
+    "name": "TrustTrade BD",
+    "slug": "trusttrade-bd",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/images/icon.png",
+    "scheme": "trusttrade",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "com.trusttradebd.app",
+      "icon": "./assets/expo.icon"
+    },
+    "android": {
+      "package": "com.trusttradebd.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#0D110F",
+        "foregroundImage": "./assets/images/android-icon-foreground.png",
+        "backgroundImage": "./assets/images/android-icon-background.png",
+        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "output": "single",
+      "favicon": "./assets/images/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#0D110F",
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 76
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow TrustTrade BD to select photos and videos for products or dispute proof.",
+          "cameraPermission": "Allow TrustTrade BD to capture product photos and delivery proof videos.",
+          "microphonePermission": "Allow TrustTrade BD to record audio when capturing unboxing video proof."
+        }
+      ],
+      "expo-video",
+      "expo-sharing",
+      [
+        "expo-notifications",
+        {
+          "color": "#1F7A5C",
+          "defaultChannel": "order-messages"
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    }
+  }
+}
