@@ -3,6 +3,7 @@ import { Link, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { ChevronDown, LogOut, Menu, Moon, ShoppingCart, Sun, Wallet, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useCart } from '../../context/CartContext';
+import { getSafeImageSrc } from '../../utils/safeUrl';
 import LogoIcon from '../brand/LogoIcon';
 import CartDrawer from '../cart/CartDrawer';
 import Button from '../ui/Button';
@@ -39,11 +40,12 @@ const getInitials = (name = '') => {
 
 const UserAvatar = ({ user }) => {
   const [imgFailed, setImgFailed] = useState(false);
+  const safeAvatar = getSafeImageSrc(user?.avatar, null);
 
-  if (user?.avatar && !imgFailed) {
+  if (safeAvatar && !imgFailed) {
     return (
       <img
-        src={user.avatar}
+        src={safeAvatar}
         alt={user.name || 'User avatar'}
         onError={() => setImgFailed(true)}
         className="w-8 h-8 rounded-md object-cover border border-border-light dark:border-border shrink-0"

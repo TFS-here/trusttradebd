@@ -87,6 +87,10 @@ const DEMO_USERS = [
 ];
 
 const seedDemo = async () => {
+  if (env.NODE_ENV === 'production' && process.env.ALLOW_DEMO_SEED !== 'true') {
+    console.error('🚨 Refusing to run demoSeeder in production (set ALLOW_DEMO_SEED=true only if intentional).');
+    process.exit(1);
+  }
   try {
     await mongoose.connect(env.MONGO_URI);
     console.log('✅ Connected to MongoDB:', env.MONGO_URI);

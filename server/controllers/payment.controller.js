@@ -1,6 +1,7 @@
+const mongoose = require('mongoose');
 const PaymentService = require('../services/payment.service');
 const Order = require('../models/Order.model');
-const env = require('../config/env');
+const { getTrustedPrimaryClientUrl } = require('../utils/urlSecurity');
 
 /**
  * Payment Controller — Thin HTTP layer delegating to PaymentService.
@@ -63,15 +64,16 @@ const handleIPN = async (req, res, next) => {
  * Browser redirect from SSLCommerz.
  */
 const handleSuccess = async (req, res) => {
+  const clientUrl = getTrustedPrimaryClientUrl();
   try {
-    const { value_a: orderId } = req.body;
-    if (orderId) {
-      return res.redirect(`${env.CLIENT_URL}/orders/${orderId}?payment=success`);
+    const orderId = req.body?.value_a;
+    if (orderId && mongoose.isValidObjectId(orderId)) {
+      return res.redirect(`${clientUrl}/orders/${orderId}?payment=success`);
     }
-    return res.redirect(`${env.CLIENT_URL}/orders?payment=success`);
+    return res.redirect(`${clientUrl}/orders?payment=success`);
   } catch (err) {
     console.error('[PaymentController] Success redirect error:', err.message);
-    return res.redirect(`${env.CLIENT_URL}/orders?payment=success`);
+    return res.redirect(`${clientUrl}/orders?payment=success`);
   }
 };
 
@@ -80,17 +82,31 @@ const handleSuccess = async (req, res) => {
  * Browser redirect on failure.
  */
 const handleFail = async (req, res) => {
+  const clientUrl = getTrustedPrimaryClientUrl();
   try {
-    const { value_a: orderId, tran_id } = req.body;
-    if (orderId) {
-      await Order.findByIdAndUpdate(orderId, { paymentStatus: 'FAILED' });
+    const { value_a: orderId, tran_id } = req.body || {};
+    if (
+      orderId &&
+      mongoose.isValidObjectId(orderId) &&
+      typeof tran_id === 'string' &&
+      tran_id.trim()
+    ) {
+      await Order.findOneAndUpdate(
+        {
+          _id: orderId,
+          'sslcommerz.tran_id': tran_id.trim(),
+          paymentStatus: 'PENDING',
+          escrowStatus: 'PENDING_PAYMENT',
+        },
+        { $set: { paymentStatus: 'FAILED' } }
+      );
       console.warn(`[PaymentController] Payment failed for order: ${orderId}, tran_id: ${tran_id}`);
-      return res.redirect(`${env.CLIENT_URL}/orders/${orderId}?payment=failed`);
+      return res.redirect(`${clientUrl}/orders/${orderId}?payment=failed`);
     }
-    return res.redirect(`${env.CLIENT_URL}/orders?payment=failed`);
+    return res.redirect(`${clientUrl}/orders?payment=failed`);
   } catch (err) {
     console.error('[PaymentController] Fail redirect error:', err.message);
-    return res.redirect(`${env.CLIENT_URL}/orders?payment=failed`);
+    return res.redirect(`${clientUrl}/orders?payment=failed`);
   }
 };
 
@@ -99,15 +115,16 @@ const handleFail = async (req, res) => {
  * Browser redirect on cancellation.
  */
 const handleCancel = async (req, res) => {
+  const clientUrl = getTrustedPrimaryClientUrl();
   try {
-    const { value_a: orderId } = req.body;
-    if (orderId) {
-      return res.redirect(`${env.CLIENT_URL}/orders/${orderId}?payment=cancelled`);
+    const orderId = req.body?.value_a;
+    if (orderId && mongoose.isValidObjectId(orderId)) {
+      return res.redirect(`${clientUrl}/orders/${orderId}?payment=cancelled`);
     }
-    return res.redirect(`${env.CLIENT_URL}/orders?payment=cancelled`);
+    return res.redirect(`${clientUrl}/orders?payment=cancelled`);
   } catch (err) {
     console.error('[PaymentController] Cancel redirect error:', err.message);
-    return res.redirect(`${env.CLIENT_URL}/orders?payment=cancelled`);
+    return res.redirect(`${clientUrl}/orders?payment=cancelled`);
   }
 };
 

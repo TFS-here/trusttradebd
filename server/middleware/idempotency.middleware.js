@@ -38,16 +38,24 @@ const ApiError = require('../utils/apiError');
  */
 const idempotencyGuard = (routeName) => {
   return async (req, res, next) => {
-    const key =
+    const rawKey =
       req.headers['idempotency-key'] ||
       req.headers['x-idempotency-key'];
 
     // If no key provided, proceed without idempotency protection.
     // This is intentional — not all callers may support it,
     // and we don't want to break backwards compatibility.
-    if (!key) return next();
+    if (!rawKey) return next();
 
-    await _processIdempotency(key, routeName, req, res, next);
+    if (typeof rawKey !== 'string' || !rawKey.trim() || rawKey.trim().length > 128) {
+      return next(ApiError.badRequest('Invalid idempotency key header.'));
+    }
+
+    // Scope by route and authenticated user so users never collide or read each other's cached responses
+    const userScope = req.user?._id ? req.user._id.toString() : 'anon';
+    const scopedKey = `req:${routeName}:${userScope}:${rawKey.trim()}`;
+
+    await _processIdempotency(scopedKey, routeName, req, res, next);
   };
 };
 
@@ -64,10 +72,12 @@ const idempotencyGuardByField = (routeName, bodyField) => {
   return async (req, res, next) => {
     const key = req.body?.[bodyField];
 
-    if (!key) return next(); // No key available, skip guard
+    if (typeof key !== 'string' || !key.trim() || key.trim().length > 128) {
+      return next(); // No valid key available, skip guard
+    }
 
     // Prefix to avoid collisions with header-based keys
-    const prefixedKey = `ipn:${routeName}:${key}`;
+    const prefixedKey = `ipn:${routeName}:${key.trim()}`;
     await _processIdempotency(prefixedKey, routeName, req, res, next);
   };
 };

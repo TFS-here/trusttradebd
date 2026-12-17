@@ -1,6 +1,8 @@
+const mongoose = require('mongoose');
 const Message = require('../models/Message.model');
 const Order = require('../models/Order.model');
 const ApiError = require('../utils/apiError');
+const { isSafeCloudinaryUrl } = require('../utils/urlSecurity');
 
 // Strict RegEx patterns to detect off-platform leaks
 const PHONE_REGEX = /(?:\+?88)?01[3-9]\d{8}/g;
@@ -28,8 +30,21 @@ exports.sendMessage = async (req, res, next) => {
     const { orderId, text, attachmentUrl } = req.body;
     const senderId = req.user._id;
 
-    if (!orderId || (!text && !attachmentUrl)) {
-      return next(ApiError.badRequest('Missing orderId or message content.'));
+    if (!orderId || typeof orderId !== 'string' || !mongoose.isValidObjectId(orderId) || (!text && !attachmentUrl)) {
+      return next(ApiError.badRequest('Missing or invalid orderId or message content.'));
+    }
+
+    if (text !== undefined && typeof text !== 'string') {
+      return next(ApiError.badRequest('Message text must be a string.'));
+    }
+
+    if (attachmentUrl !== undefined && typeof attachmentUrl !== 'string') {
+      return next(ApiError.badRequest('Attachment URL must be a string.'));
+    }
+
+    const cleanAttachmentUrl = attachmentUrl ? attachmentUrl.trim() : '';
+    if (cleanAttachmentUrl && !isSafeCloudinaryUrl(cleanAttachmentUrl)) {
+      return next(ApiError.badRequest('Attachment URL must be a valid HTTPS Cloudinary URL.'));
     }
 
     // Basic validation: Ensure order exists
@@ -43,16 +58,16 @@ exports.sendMessage = async (req, res, next) => {
       return next(ApiError.forbidden('Unauthorized to send messages in this chat.'));
     }
 
-    // CRITICAL FRAUD FILTER
-    if (!isMessageSafe(text)) {
+    // CRITICAL FRAUD FILTER (inspect both message text and attachment URL)
+    if (!isMessageSafe(text) || (cleanAttachmentUrl && !isMessageSafe(cleanAttachmentUrl))) {
       return next(ApiError.badRequest('⚠️ Sharing off-platform contact or payment details violates TrustTrade BD safety guidelines.'));
     }
 
     const message = await Message.create({
       order: orderId,
       sender: senderId,
-      text,
-      attachmentUrl
+      text: text || (cleanAttachmentUrl ? 'Image' : ''),
+      attachmentUrl: cleanAttachmentUrl,
     });
 
     res.status(201).json({
@@ -72,6 +87,10 @@ exports.getMessages = async (req, res, next) => {
   try {
     const { orderId } = req.params;
     const userId = req.user._id;
+
+    if (!mongoose.isValidObjectId(orderId)) {
+      return next(ApiError.badRequest('Invalid order ID.'));
+    }
 
     const order = await Order.findById(orderId);
     if (!order) {

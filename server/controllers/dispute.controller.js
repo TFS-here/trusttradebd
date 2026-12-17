@@ -3,6 +3,7 @@ const Dispute = require('../models/Dispute.model');
 const Order = require('../models/Order.model');
 const Transaction = require('../models/Transaction.model');
 const ApiError = require('../utils/apiError');
+const { isSafeCloudinaryUrl } = require('../utils/urlSecurity');
 
 /**
  * Get all disputes (Admin only)
@@ -21,7 +22,7 @@ exports.getAllDisputes = async (req, res, next) => {
       data: disputes
     });
   } catch (error) {
-    next(new ApiError(error.message, 500));
+    next(ApiError.internal('Failed to retrieve disputes.'));
   }
 };
 
@@ -41,6 +42,17 @@ exports.resolveDisputeInBuyerFavor = async (req, res, next) => {
   const { disputeId } = req.params;
   const { adminNotes, deliveryFeePenalty = 100 } = req.body; // Delivery fee default 100 BDT
 
+  if (!mongoose.isValidObjectId(disputeId)) {
+    return next(ApiError.badRequest('Invalid dispute ID.'));
+  }
+
+  const penalty = Number(deliveryFeePenalty);
+  if (!Number.isFinite(penalty) || penalty < 0 || penalty > 100_000) {
+    return next(ApiError.badRequest('deliveryFeePenalty must be a valid non-negative number up to 100,000.'));
+  }
+
+  const cleanNotes = typeof adminNotes === 'string' ? adminNotes.trim() : '';
+
   const session = await mongoose.startSession();
   session.startTransaction();
 
@@ -50,16 +62,16 @@ exports.resolveDisputeInBuyerFavor = async (req, res, next) => {
       .session(session);
 
     if (!dispute) {
-      throw new ApiError('Dispute not found.', 404);
+      throw ApiError.notFound('Dispute');
     }
 
     if (dispute.status !== 'Pending') {
-      throw new ApiError(`Dispute is already resolved (Status: ${dispute.status}).`, 400);
+      throw ApiError.badRequest(`Dispute is already resolved (Status: ${dispute.status}).`);
     }
 
     const order = dispute.order;
     if (!order) {
-      throw new ApiError('Associated order not found.', 404);
+      throw ApiError.notFound('Associated order');
     }
 
     // Step 1: Remove escrow hold from buyer
@@ -88,39 +100,38 @@ exports.resolveDisputeInBuyerFavor = async (req, res, next) => {
       description: `Dispute ${disputeId} won: Full refund issued`,
     });
 
-    // Step 3: Penalize the Seller (deduct deliveryFee directly)
-    // Transaction.record handles negative balance if we bypass or if we just use create directly.
-    // wait, Transaction.record throws if newBalance < 0. We need a custom logic to allow negative balance for penalty.
-    const seller = await mongoose.model('User').findById(dispute.seller).session(session);
-    const balanceBefore = seller.wallet.balance;
-    const balanceAfter = balanceBefore - deliveryFeePenalty;
-    
-    // We update seller directly to allow negative balance
-    seller.wallet.balance = balanceAfter;
-    await seller.save({ session });
+    // Step 3: Penalize the Seller (deduct deliveryFee directly; balance can go negative for penalty)
+    if (penalty > 0) {
+      const seller = await mongoose.model('User').findById(dispute.seller).session(session);
+      const balanceBefore = seller.wallet.balance;
+      const balanceAfter = parseFloat((balanceBefore - penalty).toFixed(2));
 
-    await Transaction.create(
-      [{
-        user: seller._id,
-        type: 'WITHDRAWAL', // Using WITHDRAWAL or FEE as penalty
-        amount: deliveryFeePenalty,
-        balanceBefore,
-        balanceAfter,
-        order: order._id,
-        initiatedBy: req.user._id,
-        description: `Dispute penalty: Delivery fee deducted for fraudulent item`,
-        status: 'COMPLETED'
-      }],
-      { session }
-    );
+      seller.wallet.balance = balanceAfter;
+      await seller.save({ session });
+
+      await Transaction.create(
+        [{
+          user: seller._id,
+          type: 'WITHDRAWAL',
+          amount: penalty,
+          balanceBefore: parseFloat(balanceBefore.toFixed(2)),
+          balanceAfter,
+          order: order._id,
+          initiatedBy: req.user._id,
+          description: `Dispute penalty: Delivery fee deducted for fraudulent item`,
+          status: 'COMPLETED'
+        }],
+        { session }
+      );
+    }
 
     // Step 4: Update Order Status
-    order.transitionEscrow('RETURNED', req.user, `Dispute resolved in buyer favor. Admin notes: ${adminNotes}`);
+    order.transitionEscrow('RETURNED', req.user, `Dispute resolved in buyer favor. Admin notes: ${cleanNotes}`);
     await order.save({ session });
 
     // Step 5: Update Dispute Status
     dispute.status = 'Buyer_Won';
-    dispute.adminNotes = adminNotes;
+    dispute.adminNotes = cleanNotes;
     dispute.resolvedBy = req.user._id;
     dispute.resolvedAt = new Date();
     await dispute.save({ session });
@@ -139,7 +150,7 @@ exports.resolveDisputeInBuyerFavor = async (req, res, next) => {
   } catch (error) {
     await session.abortTransaction();
     session.endSession();
-    return next(new ApiError(error.message, error.statusCode || 500));
+    return next(error.isOperational ? error : ApiError.internal('Failed to resolve dispute.'));
   }
 };
 
@@ -153,30 +164,40 @@ exports.submitDispute = async (req, res, next) => {
   try {
     const { orderId, reason, unboxingVideoUrl } = req.body;
 
-    if (!orderId || !reason || !unboxingVideoUrl) {
-      return next(new ApiError('Order ID, reason, and unboxing video URL are required.', 400));
+    if (
+      !orderId ||
+      !mongoose.isValidObjectId(orderId) ||
+      typeof reason !== 'string' ||
+      !reason.trim() ||
+      !isSafeCloudinaryUrl(unboxingVideoUrl)
+    ) {
+      return next(
+        ApiError.badRequest(
+          'Valid Order ID, dispute reason, and HTTPS Cloudinary unboxing video URL are required.'
+        )
+      );
     }
 
     const order = await Order.findById(orderId);
-    if (!order) return next(new ApiError('Order not found.', 404));
+    if (!order) return next(ApiError.notFound('Order'));
 
     if (order.buyer.toString() !== req.user._id.toString()) {
-      return next(new ApiError('Unauthorized to dispute this order.', 403));
+      return next(ApiError.forbidden('Unauthorized to dispute this order.'));
     }
 
     if (order.escrowStatus !== 'DELIVERED') {
-      return next(new ApiError('Dispute can only be opened for delivered orders.', 400));
+      return next(ApiError.badRequest('Dispute can only be opened for delivered orders.'));
     }
 
     // Check if within 24h window
     if (order.escrowReleaseDate && order.escrowReleaseDate < new Date()) {
-      return next(new ApiError('Dispute window has closed.', 400));
+      return next(ApiError.badRequest('Dispute window has closed.'));
     }
 
     // Check if dispute already exists
     const existing = await Dispute.findOne({ order: orderId });
     if (existing) {
-      return next(new ApiError('A dispute already exists for this order.', 400));
+      return next(ApiError.badRequest('A dispute already exists for this order.'));
     }
 
     // Start transaction to create dispute and hold order
@@ -188,8 +209,8 @@ exports.submitDispute = async (req, res, next) => {
         order: orderId,
         buyer: order.buyer,
         seller: order.seller,
-        reason,
-        unboxingVideoUrl
+        reason: reason.trim(),
+        unboxingVideoUrl: unboxingVideoUrl.trim(),
       }], { session });
 
       const buyerActor = { _id: req.user._id, role: 'buyer' };
@@ -210,7 +231,7 @@ exports.submitDispute = async (req, res, next) => {
       throw err;
     }
   } catch (error) {
-    next(new ApiError(error.message, 500));
+    next(error.isOperational ? error : ApiError.internal('Failed to submit dispute.'));
   }
 };
 
@@ -225,16 +246,22 @@ exports.resolveDisputeInSellerFavor = async (req, res, next) => {
   const { disputeId } = req.params;
   const { adminNotes } = req.body;
 
+  if (!mongoose.isValidObjectId(disputeId)) {
+    return next(ApiError.badRequest('Invalid dispute ID.'));
+  }
+
+  const cleanNotes = typeof adminNotes === 'string' ? adminNotes.trim() : '';
+
   const session = await mongoose.startSession();
   session.startTransaction();
 
   try {
     const dispute = await Dispute.findById(disputeId).populate('order').session(session);
-    if (!dispute) throw new ApiError('Dispute not found.', 404);
-    if (dispute.status !== 'Pending') throw new ApiError('Dispute already resolved.', 400);
+    if (!dispute) throw ApiError.notFound('Dispute');
+    if (dispute.status !== 'Pending') throw ApiError.badRequest('Dispute already resolved.');
 
     const order = dispute.order;
-    if (!order) throw new ApiError('Order not found.', 404);
+    if (!order) throw ApiError.notFound('Order');
 
     // Use releaseFunds utility to handle the atomic transfer and fee deduction
     const { releaseFunds } = require('../utils/escrow');
@@ -246,15 +273,21 @@ exports.resolveDisputeInSellerFavor = async (req, res, next) => {
       initiatedBy: req.user._id
     });
 
+    await mongoose.model('User').findByIdAndUpdate(
+      order.seller,
+      { $inc: { 'sellerProfile.totalSales': 1 } },
+      { session }
+    );
+
     order.sellerReceives = sellerReceives;
     order.platformFee = platformFee;
 
     const adminActor = { _id: req.user._id, role: 'admin' };
-    order.transitionEscrow('RELEASED', adminActor, `Dispute rejected. Admin notes: ${adminNotes}`);
+    order.transitionEscrow('RELEASED', adminActor, `Dispute rejected. Admin notes: ${cleanNotes}`);
     await order.save({ session });
 
     dispute.status = 'Seller_Won';
-    dispute.adminNotes = adminNotes;
+    dispute.adminNotes = cleanNotes;
     dispute.resolvedBy = req.user._id;
     dispute.resolvedAt = new Date();
     await dispute.save({ session });
@@ -270,6 +303,6 @@ exports.resolveDisputeInSellerFavor = async (req, res, next) => {
   } catch (error) {
     await session.abortTransaction();
     session.endSession();
-    return next(new ApiError(error.message, error.statusCode || 500));
+    return next(error.isOperational ? error : ApiError.internal('Failed to resolve dispute.'));
   }
 };

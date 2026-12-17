@@ -64,6 +64,18 @@ const errorHandler = (err, req, res, next) => {
     });
   }
 
+  // ── Multer upload errors ──────────────────────────────────────
+  if (err.name === 'MulterError') {
+    const message =
+      err.code === 'LIMIT_FILE_SIZE'
+        ? 'Uploaded file exceeds the maximum allowed size.'
+        : err.message || 'File upload failed.';
+    return res.status(400).json({
+      status: 'fail',
+      message,
+    });
+  }
+
   // ── Operational (ApiError) ────────────────────────────────────
   if (err.isOperational) {
     return res.status(err.statusCode).json({

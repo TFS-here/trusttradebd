@@ -7,6 +7,7 @@ const Transaction = require('../models/Transaction.model');
 const ApiError = require('../utils/apiError');
 const env = require('../config/env');
 const { sendOrderConfirmationEmail } = require('../utils/sendEmail');
+const { resolveSafeApiCallbackUrl, getTrustedPrimaryClientUrl } = require('../utils/urlSecurity');
 
 const VALIDATION_URL_SANDBOX = 'https://sandbox.sslcommerz.com/validator/api/validationserverAPI.php';
 const VALIDATION_URL_LIVE = 'https://securepay.sslcommerz.com/validator/api/validationserverAPI.php';
@@ -61,7 +62,7 @@ class PaymentService {
       throw ApiError.badRequest('orderId is required.');
     }
 
-    const effectiveApiUrl = callbackBaseUrl || env.API_URL;
+    const effectiveApiUrl = resolveSafeApiCallbackUrl(callbackBaseUrl);
     const order = await Order.findById(orderId);
     if (!order) {
       throw ApiError.notFound('Order');
@@ -147,7 +148,7 @@ class PaymentService {
    * Process IPN webhook with full server-side validation & ACID session
    */
   static async processIpnWebhook({ val_id, tran_id, reqMarkFailed }) {
-    if (!val_id || !tran_id) {
+    if (!val_id || !tran_id || typeof val_id !== 'string' || typeof tran_id !== 'string') {
       throw ApiError.badRequest('Missing val_id or tran_id.');
     }
 
@@ -169,8 +170,14 @@ class PaymentService {
       return { success: false, message: `Payment validation failed. Status: ${sslStatus}` };
     }
 
+    if (!sslTranId || sslTranId !== tran_id.trim()) {
+      if (reqMarkFailed) await reqMarkFailed();
+      return { success: false, message: 'Transaction ID mismatch with gateway validation.' };
+    }
+
     const order = await Order.findOne({ 'sslcommerz.tran_id': sslTranId });
     if (!order) {
+      if (reqMarkFailed) await reqMarkFailed();
       return { success: false, message: 'Order not found for this transaction.' };
     }
 
@@ -183,6 +190,11 @@ class PaymentService {
     if (sslCurrency && sslCurrency !== 'BDT') {
       if (reqMarkFailed) await reqMarkFailed();
       return { success: false, message: 'Currency mismatch.' };
+    }
+
+    if (validationResponse.store_id && env.SSLC.STORE_ID && validationResponse.store_id !== env.SSLC.STORE_ID) {
+      if (reqMarkFailed) await reqMarkFailed();
+      return { success: false, message: 'Gateway store mismatch.' };
     }
 
     if (order.paymentStatus === 'ESCROWED') {
@@ -261,7 +273,7 @@ class PaymentService {
         .populate('items.product', 'title')
         .then((populated) => {
           if (populated?.buyer?.email) {
-            const orderUrl = `${env.CLIENT_URL}/orders/${sessionOrder._id}`;
+            const orderUrl = `${getTrustedPrimaryClientUrl()}/orders/${sessionOrder._id}`;
             sendOrderConfirmationEmail(populated.buyer.email, populated.buyer.name, populated, orderUrl).catch(
               (err) => console.error('[PaymentService] Email send error:', err)
             );

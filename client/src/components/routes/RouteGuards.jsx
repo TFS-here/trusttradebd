@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
+import apiClient from '../../api/apiClient';
 import { useAuth } from '../../context/AuthContext';
 
 const Spinner = () => (
@@ -35,7 +37,42 @@ export const RoleRoute = ({ children, roles }) => {
 export const AdminRoute = ({ children }) => {
   const token = localStorage.getItem('tt_admin_token');
   const location = useLocation();
-  if (!token) return <Navigate to="/admin/login" state={{ from: location }} replace />;
+  const [status, setStatus] = useState(token ? 'checking' : 'unauthenticated');
+
+  useEffect(() => {
+    let active = true;
+    if (!token) {
+      setStatus('unauthenticated');
+      return undefined;
+    }
+
+    setStatus('checking');
+    apiClient
+      .get('/auth/me', { headers: { 'x-admin-auth': 'true' } })
+      .then(({ data }) => {
+        if (!active) return;
+        if (data?.data?.user?.role === 'admin') {
+          setStatus('authorized');
+        } else {
+          localStorage.removeItem('tt_admin_token');
+          setStatus('unauthenticated');
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        localStorage.removeItem('tt_admin_token');
+        setStatus('unauthenticated');
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [token]);
+
+  if (status === 'checking') return <Spinner />;
+  if (status !== 'authorized') {
+    return <Navigate to="/admin/login" state={{ from: location }} replace />;
+  }
   return children;
 };
 

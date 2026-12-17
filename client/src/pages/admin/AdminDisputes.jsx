@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { ExternalLink, FileText, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 import { adminApi } from '../../api/adminApi';
 import { useFeedback } from '../../context/FeedbackContext';
+import { getSafeExternalUrl } from '../../utils/safeUrl';
 import Badge, { EscrowStatusBadge } from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
 
@@ -364,6 +365,8 @@ const AdminDisputes = () => {
             const isBusy = resolvingId === d._id;
             const totalAmount = d.order?.totalAmount;
             const penalty = Math.max(0, Number(formState.deliveryFeePenalty) || 0);
+            const safeVideoUrl = getSafeExternalUrl(d.unboxingVideoUrl);
+            const safeReportUrl = getSafeExternalUrl(d.adminReportPdfUrl);
 
             return (
               <article
@@ -431,24 +434,24 @@ const AdminDisputes = () => {
                 </div>
 
                 {/* Single focused unboxing evidence player & links */}
-                {(d.unboxingVideoUrl || d.adminReportPdfUrl) && (
+                {(safeVideoUrl || safeReportUrl) && (
                   <div className="space-y-2.5">
                     <p className="text-[13px] font-medium text-ink-secondary-light dark:text-ink-secondary">
                       Unboxing evidence
                     </p>
-                    {d.unboxingVideoUrl && (
+                    {safeVideoUrl && (
                       <video
                         key={d._id}
-                        src={d.unboxingVideoUrl}
+                        src={safeVideoUrl}
                         controls
                         preload="metadata"
                         className="w-full rounded-sm border border-border-light dark:border-border bg-canvas max-h-80 object-contain"
                       />
                     )}
                     <div className="flex items-center gap-4 flex-wrap">
-                      {d.unboxingVideoUrl && (
+                      {safeVideoUrl && (
                         <a
-                          href={d.unboxingVideoUrl}
+                          href={safeVideoUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1.5 text-[13px] font-medium text-brand-light-500 dark:text-brand-400 hover:underline"
@@ -457,9 +460,9 @@ const AdminDisputes = () => {
                           <span>Open video in new tab</span>
                         </a>
                       )}
-                      {d.adminReportPdfUrl && (
+                      {safeReportUrl && (
                         <a
-                          href={d.adminReportPdfUrl}
+                          href={safeReportUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink-secondary-light dark:text-ink-secondary hover:text-ink-primary-light dark:hover:text-ink-primary hover:underline"

@@ -53,7 +53,7 @@ const disputeSchema = new mongoose.Schema(
 );
 
 // Indexes for fast lookups
-disputeSchema.index({ order: 1 });
+disputeSchema.index({ order: 1 }, { unique: true });
 disputeSchema.index({ status: 1 });
 disputeSchema.index({ buyer: 1 });
 disputeSchema.index({ seller: 1 });

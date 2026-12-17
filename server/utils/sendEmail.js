@@ -394,12 +394,14 @@ const buildOrderDeliveredHtml = (name, order = {}, orderUrl = '#') => {
 };
 
 // ── Main send helper & functions ──────────────────────────────────
+const sanitizeEmailHeader = (value) => String(value || '').replace(/[\r\n]+/g, ' ').trim();
+
 const dispatchMail = async ({ to, subject, text, html, previewLabel }) => {
   const transporter = await createTransporter();
   const info = await transporter.sendMail({
     from: `"TrustTrade BD" <${process.env.EMAIL_USER || 'noreply@trusttradebd.com'}>`,
-    to,
-    subject,
+    to: sanitizeEmailHeader(to),
+    subject: sanitizeEmailHeader(subject),
     text,
     html,
   });

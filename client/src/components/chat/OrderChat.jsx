@@ -2,7 +2,9 @@ import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertTriangle, ImagePlus, MessageSquare, Send, X } from 'lucide-react';
 import { chatApi } from '../../api/chatApi';
+import apiClient from '../../api/apiClient';
 import { useAuth } from '../../context/AuthContext';
+import { getSafeExternalUrl } from '../../utils/safeUrl';
 import Button from '../ui/Button';
 
 const POLL_INTERVAL = 4000;
@@ -176,14 +178,9 @@ const OrderChat = ({
         const formData = new FormData();
         formData.append('image', imageFile);
 
-        const token = localStorage.getItem('tt_token');
-        const uploadRes = await fetch(`${import.meta.env.VITE_API_URL || '/api'}/upload`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}` },
-          body: formData,
+        const { data: uploadData } = await apiClient.post('/upload', formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
         });
-
-        const uploadData = await uploadRes.json();
         if (uploadData.status !== 'success') {
           throw new Error('Image upload failed');
         }
@@ -330,19 +327,19 @@ const OrderChat = ({
 
                       {msgs.map((msg) => {
                         const isMe = msg.sender === user?._id || msg.sender?._id === user?._id;
+                        const safeAttachmentUrl = getSafeExternalUrl(msg.attachmentUrl);
                         return (
                           <div key={msg._id} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
                             <div
-                              className={`max-w-[80%] px-3.5 py-2.5 rounded-md text-[14px]/[1.5] ${
-                                isMe
+                              className={`max-w-[80%] px-3.5 py-2.5 rounded-md text-[14px]/[1.5] ${isMe
                                   ? 'bg-brand-700 text-ink-primary'
                                   : 'bg-surface-light dark:bg-surface-raised border border-border-hairline-light dark:border-border-hairline text-ink-primary-light dark:text-ink-primary'
-                              }`}
+                                }`}
                             >
-                              {msg.attachmentUrl && (
-                                <a href={msg.attachmentUrl} target="_blank" rel="noopener noreferrer">
+                              {safeAttachmentUrl && (
+                                <a href={safeAttachmentUrl} target="_blank" rel="noopener noreferrer">
                                   <img
-                                    src={msg.attachmentUrl}
+                                    src={safeAttachmentUrl}
                                     alt="Attachment"
                                     className="w-48 h-auto rounded-sm mb-2 object-cover border border-border-hairline-light dark:border-border-hairline"
                                   />
@@ -350,11 +347,10 @@ const OrderChat = ({
                               )}
                               <p className="break-words whitespace-pre-wrap">{msg.text}</p>
                               <p
-                                className={`font-mono tabular-nums text-[11px] mt-1 ${
-                                  isMe
+                                className={`font-mono tabular-nums text-[11px] mt-1 ${isMe
                                     ? 'text-ink-primary/75'
                                     : 'text-ink-tertiary-light dark:text-ink-tertiary'
-                                }`}
+                                  }`}
                               >
                                 {formatTime(msg.createdAt)}
                               </p>

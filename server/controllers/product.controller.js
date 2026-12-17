@@ -1,5 +1,28 @@
+const mongoose = require('mongoose');
 const Product = require('../models/Product.model');
 const ApiError = require('../utils/apiError');
+const { isSafeHttpsUrl } = require('../utils/urlSecurity');
+
+const validateImageUrls = (images) => {
+  if (images === undefined) return [];
+  if (!Array.isArray(images)) return null;
+  const cleaned = [];
+  for (const img of images) {
+    if (typeof img !== 'string' || !isSafeHttpsUrl(img, { requireHttps: true })) {
+      return null;
+    }
+    cleaned.push(img.trim());
+  }
+  return cleaned;
+};
+
+const validateTags = (tags) => {
+  if (!Array.isArray(tags)) return [];
+  return tags
+    .filter((t) => typeof t === 'string' && t.trim())
+    .map((t) => t.trim().slice(0, 40))
+    .slice(0, 15);
+};
 
 // ── Helpers ───────────────────────────────────────────────────────
 
@@ -8,7 +31,7 @@ const ApiError = require('../utils/apiError');
  * Centralised here so both getProducts and searchProducts use the same logic.
  */
 const buildProductQuery = (query) => {
-  const filter = { isBanned: false };
+  const filter = { isBanned: false, isActive: true };
   const {
     category,
     minPrice,
@@ -16,21 +39,19 @@ const buildProductQuery = (query) => {
     inStock,
     search,
     sellerId,
-    includeInactive, // only sellers/admins use this
   } = query;
 
-  // By default only show active listings
-  if (includeInactive !== 'true') {
-    filter.isActive = true;
+  if (typeof category === 'string' && category.trim()) filter.category = category.trim();
+  if (typeof sellerId === 'string' && mongoose.isValidObjectId(sellerId)) {
+    filter.seller = sellerId;
   }
 
-  if (category) filter.category = category;
-  if (sellerId) filter.seller = sellerId;
-
-  if (minPrice || maxPrice) {
+  const parsedMin = minPrice !== undefined ? parseFloat(minPrice) : NaN;
+  const parsedMax = maxPrice !== undefined ? parseFloat(maxPrice) : NaN;
+  if (Number.isFinite(parsedMin) || Number.isFinite(parsedMax)) {
     filter.price = {};
-    if (minPrice) filter.price.$gte = parseFloat(minPrice);
-    if (maxPrice) filter.price.$lte = parseFloat(maxPrice);
+    if (Number.isFinite(parsedMin)) filter.price.$gte = parsedMin;
+    if (Number.isFinite(parsedMax)) filter.price.$lte = parsedMax;
   }
 
   // inStock=true → only products with stock > 0
@@ -38,8 +59,8 @@ const buildProductQuery = (query) => {
 
   // Full-text search using the text index on title/description/tags
   let textSearch = null;
-  if (search && search.trim()) {
-    textSearch = { $text: { $search: search.trim() } };
+  if (typeof search === 'string' && search.trim()) {
+    textSearch = { $text: { $search: search.trim().slice(0, 120) } };
   }
 
   return { filter: { ...filter, ...textSearch }, hasTextSearch: !!textSearch };
@@ -67,14 +88,19 @@ const createProduct = async (req, res, next) => {
 
     if (errors.length > 0) return next(ApiError.badRequest('Validation failed.', errors));
 
+    const validImages = validateImageUrls(images);
+    if (validImages === null) {
+      return next(ApiError.badRequest('All product images must be valid HTTPS URLs.'));
+    }
+
     const product = await Product.create({
       title: title.trim(),
       description: description.trim(),
       price: parseFloat(Number(price).toFixed(2)),
       stock: parseInt(stock, 10),
       category,
-      images: Array.isArray(images) ? images : [],
-      tags: Array.isArray(tags) ? tags : [],
+      images: validImages,
+      tags: validateTags(tags),
       seller: req.user._id,
     });
 
@@ -107,7 +133,11 @@ const getProducts = async (req, res, next) => {
       rating: { rating: -1 },
       popular: { reviewCount: -1 },
     };
-    const sort = SORT_MAP[req.query.sort] || SORT_MAP.newest;
+    const sortKey = req.query.sort;
+    const sort =
+      typeof sortKey === 'string' && Object.prototype.hasOwnProperty.call(SORT_MAP, sortKey)
+        ? SORT_MAP[sortKey]
+        : SORT_MAP.newest;
 
     const { filter, hasTextSearch } = buildProductQuery(req.query);
 
@@ -205,6 +235,10 @@ const updateProduct = async (req, res, next) => {
       return next(ApiError.forbidden('Sellers or admins only.'));
     }
 
+    if (product.isBanned && !isAdmin) {
+      return next(ApiError.forbidden('Banned products cannot be modified.'));
+    }
+
     const allowed = ['title', 'description', 'price', 'stock', 'category', 'images', 'tags', 'isActive'];
     const updates = {};
 
@@ -212,6 +246,22 @@ const updateProduct = async (req, res, next) => {
       if (req.body[key] !== undefined) {
         updates[key] = req.body[key];
       }
+    }
+
+    if (updates.tags !== undefined) {
+      updates.tags = validateTags(updates.tags);
+    }
+
+    if (updates.isActive !== undefined && typeof updates.isActive !== 'boolean') {
+      return next(ApiError.badRequest('isActive must be a boolean.'));
+    }
+
+    if (updates.images !== undefined) {
+      const validImages = validateImageUrls(updates.images);
+      if (validImages === null) {
+        return next(ApiError.badRequest('All product images must be valid HTTPS URLs.'));
+      }
+      updates.images = validImages;
     }
 
     // Validate price if being updated
@@ -229,8 +279,8 @@ const updateProduct = async (req, res, next) => {
       }
       updates.stock = parseInt(updates.stock, 10);
 
-      // If seller restocks a previously sold-out product, reactivate it
-      if (updates.stock > 0 && !product.isActive && product.hasSold) {
+      // If seller restocks a previously sold-out product, reactivate it (only if not banned)
+      if (updates.stock > 0 && !product.isActive && product.hasSold && !product.isBanned) {
         updates.isActive = true;
       }
     }
@@ -331,9 +381,10 @@ const getMyProducts = async (req, res, next) => {
 const restockProduct = async (req, res, next) => {
   try {
     const { quantity } = req.body;
+    const addQty = Number(quantity);
 
-    if (!quantity || isNaN(quantity) || parseInt(quantity, 10) < 1) {
-      return next(ApiError.badRequest('Quantity must be a positive integer.'));
+    if (!Number.isInteger(addQty) || addQty < 1 || addQty > 10000) {
+      return next(ApiError.badRequest('Quantity must be an integer between 1 and 10,000.'));
     }
 
     const product = await Product.findById(req.params.id);
@@ -344,15 +395,18 @@ const restockProduct = async (req, res, next) => {
       return next(ApiError.forbidden('You can only restock your own products.'));
     }
 
-    const addQty = parseInt(quantity, 10);
+    if (product.isBanned && req.user.role !== 'admin') {
+      return next(ApiError.forbidden('Banned products cannot be restocked.'));
+    }
+
     const newStock = product.stock + addQty;
 
     const updated = await Product.findByIdAndUpdate(
       req.params.id,
       {
         stock: newStock,
-        // Reactivate if it was deactivated due to zero stock
-        ...(newStock > 0 && !product.isActive ? { isActive: true } : {}),
+        // Reactivate only if not banned
+        ...(newStock > 0 && !product.isActive && !product.isBanned ? { isActive: true } : {}),
       },
       { new: true, runValidators: true }
     );

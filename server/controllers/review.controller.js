@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const Review = require('../models/Review.model');
 const Order = require('../models/Order.model');
 const Product = require('../models/Product.model');
@@ -24,6 +25,9 @@ const populateReview = (query) =>
  */
 const checkEligibility = async (req, res, next) => {
   try {
+    if (!mongoose.isValidObjectId(req.params.orderId)) {
+      return next(ApiError.badRequest('Invalid order ID.'));
+    }
     const order = await Order.findById(req.params.orderId)
       .populate('items.product', 'title images');
 
@@ -96,13 +100,18 @@ const createReview = async (req, res, next) => {
 
     // ── Input validation ─────────────────────────────────────────
     const errors = [];
-    if (!orderId) errors.push({ field: 'orderId', message: 'Order ID is required.' });
-    if (!rating || rating < 1 || rating > 5)
-      errors.push({ field: 'rating', message: 'Rating must be between 1 and 5.' });
-    if (!comment || comment.trim().length < 10)
+    if (typeof orderId !== 'string' || !mongoose.isValidObjectId(orderId)) {
+      errors.push({ field: 'orderId', message: 'Valid Order ID is required.' });
+    }
+    const parsedRating = Number(rating);
+    if (!Number.isInteger(parsedRating) || parsedRating < 1 || parsedRating > 5) {
+      errors.push({ field: 'rating', message: 'Rating must be an integer between 1 and 5.' });
+    }
+    if (typeof comment !== 'string' || comment.trim().length < 10) {
       errors.push({ field: 'comment', message: 'Review must be at least 10 characters.' });
-    if (comment && comment.trim().length > 1000)
+    } else if (comment.trim().length > 1000) {
       errors.push({ field: 'comment', message: 'Review must not exceed 1000 characters.' });
+    }
 
     if (errors.length) return next(ApiError.badRequest('Validation failed.', errors));
 
@@ -187,6 +196,10 @@ const createReview = async (req, res, next) => {
  */
 const getProductReviews = async (req, res, next) => {
   try {
+    if (!mongoose.isValidObjectId(req.params.productId)) {
+      return next(ApiError.badRequest('Invalid product ID.'));
+    }
+
     const page  = Math.max(1, parseInt(req.query.page, 10) || 1);
     const limit = Math.min(20, parseInt(req.query.limit, 10) || 10);
     const skip  = (page - 1) * limit;
@@ -208,7 +221,11 @@ const getProductReviews = async (req, res, next) => {
       highest:  { rating: -1 },
       lowest:   { rating: 1 },
     };
-    const sort = SORT_MAP[req.query.sort] || SORT_MAP.newest;
+    const sortKey = req.query.sort;
+    const sort =
+      typeof sortKey === 'string' && Object.prototype.hasOwnProperty.call(SORT_MAP, sortKey)
+        ? SORT_MAP[sortKey]
+        : SORT_MAP.newest;
 
     const [reviews, total, breakdown] = await Promise.all([
       populateReview(Review.find(filter))
@@ -220,7 +237,7 @@ const getProductReviews = async (req, res, next) => {
 
       // Rating breakdown: count per star (1–5)
       Review.aggregate([
-        { $match: { product: require('mongoose').Types.ObjectId.createFromHexString(req.params.productId), isVisible: true } },
+        { $match: { product: new mongoose.Types.ObjectId(req.params.productId), isVisible: true } },
         { $group: { _id: '$rating', count: { $sum: 1 } } },
         { $sort: { _id: -1 } },
       ]),
@@ -254,6 +271,9 @@ const getProductReviews = async (req, res, next) => {
  */
 const getSellerReviews = async (req, res, next) => {
   try {
+    if (!mongoose.isValidObjectId(req.params.sellerId)) {
+      return next(ApiError.badRequest('Invalid seller ID.'));
+    }
     const page  = Math.max(1, parseInt(req.query.page, 10) || 1);
     const limit = Math.min(20, parseInt(req.query.limit, 10) || 10);
     const skip  = (page - 1) * limit;
@@ -293,9 +313,12 @@ const getSellerReviews = async (req, res, next) => {
  */
 const replyToReview = async (req, res, next) => {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return next(ApiError.badRequest('Invalid review ID.'));
+    }
     const { comment } = req.body;
 
-    if (!comment?.trim()) {
+    if (typeof comment !== 'string' || !comment.trim()) {
       return next(ApiError.badRequest('Reply comment is required.'));
     }
 
@@ -361,6 +384,9 @@ const getMyReviews = async (req, res, next) => {
  */
 const canReviewProduct = async (req, res, next) => {
   try {
+    if (!mongoose.isValidObjectId(req.params.productId)) {
+      return next(ApiError.badRequest('Invalid product ID.'));
+    }
     // Find a RELEASED order where:
     //  - this buyer placed it
     //  - it contains the product

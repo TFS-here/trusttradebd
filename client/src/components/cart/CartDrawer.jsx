@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Minus, Plus, ShieldCheck, ShoppingCart, X } from 'lucide-react';
 import { useCart } from '../../context/CartContext';
+import { getSafeImageSrc } from '../../utils/safeUrl';
 import Button from '../ui/Button';
 
 const CartItem = ({ item }) => {
@@ -11,7 +12,7 @@ const CartItem = ({ item }) => {
   return (
     <div className="flex gap-3 py-4 border-b border-border-hairline-light dark:border-border-hairline last:border-0">
       <img
-        src={item.image || '/placeholder-product.jpg'}
+        src={getSafeImageSrc(item.image)}
         alt={item.title}
         className="w-16 h-16 rounded-md object-cover bg-canvas-light dark:bg-surface border border-border-hairline-light dark:border-border-hairline shrink-0"
         onError={(e) => {

@@ -1,16 +1,18 @@
+const crypto = require('crypto');
 const mongoose = require('mongoose');
 const User = require('../models/User.model');
 const Transaction = require('../models/Transaction.model');
+const WalletDeposit = require('../models/WalletDeposit.model');
 const ApiError = require('../utils/apiError');
 const SSLCommerzPayment = require('sslcommerz-lts');
 const env = require('../config/env');
+const { resolveSafeApiCallbackUrl, getTrustedPrimaryClientUrl } = require('../utils/urlSecurity');
 
 const store_id = env.SSLC.STORE_ID;
 const store_passwd = env.SSLC.STORE_PASSWD;
 const is_live = !env.SSLC.IS_SANDBOX;
 
-const API_URL = env.API_URL;
-const CLIENT_URL = env.CLIENT_URL;
+const TRAN_ID_REGEX = /^[A-Za-z0-9_-]{8,80}$/;
 
 /**
  * GET /api/wallet/balance
@@ -47,11 +49,14 @@ const getBalance = async (req, res, next) => {
 const deposit = async (req, res, next) => {
   try {
     const { amount, callbackBaseUrl } = req.body;
-    // Mobile clients send their own network IP so SSLCommerz redirects to a reachable URL
-    const effectiveApiUrl = callbackBaseUrl || API_URL;
+    const effectiveApiUrl = resolveSafeApiCallbackUrl(callbackBaseUrl);
+
+    if (typeof amount !== 'number' && typeof amount !== 'string') {
+      return next(ApiError.badRequest('Amount must be a positive number.'));
+    }
 
     const parsed = parseFloat(amount);
-    if (!amount || isNaN(parsed) || parsed <= 0) {
+    if (!Number.isFinite(parsed) || parsed <= 0) {
       return next(ApiError.badRequest('Amount must be a positive number.'));
     }
 
@@ -60,7 +65,15 @@ const deposit = async (req, res, next) => {
     }
 
     const rounded = parseFloat(parsed.toFixed(2));
-    const tran_id = `TXN_${Date.now()}_${req.user._id}`;
+    const tran_id = `TTW_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+
+    const depositDoc = await WalletDeposit.create({
+      tran_id,
+      user: req.user._id,
+      amount: rounded,
+      currency: 'BDT',
+      status: 'PENDING',
+    });
 
     const data = {
       total_amount: rounded,
@@ -91,88 +104,196 @@ const deposit = async (req, res, next) => {
       ship_state: 'Dhaka',
       ship_postcode: 1000,
       ship_country: 'Bangladesh',
-      value_a: req.user._id.toString(), // Pass user ID
-      value_b: rounded.toString()       // Pass amount
+      value_a: req.user._id.toString(),
+      value_b: rounded.toString(),
     };
 
     const sslcz = new SSLCommerzPayment(store_id, store_passwd, is_live);
-    
-    sslcz.init(data).then(apiResponse => {
-      // Redirect the user to payment gateway
+
+    try {
+      const apiResponse = await sslcz.init(data);
       if (apiResponse?.GatewayPageURL) {
-        return res.status(200).json({ 
-          status: 'success', 
-          data: { GatewayPageURL: apiResponse.GatewayPageURL } 
+        return res.status(200).json({
+          status: 'success',
+          data: { GatewayPageURL: apiResponse.GatewayPageURL, tran_id },
         });
-      } else {
-        return next(ApiError.internal('Failed to generate payment gateway URL.'));
       }
-    }).catch(err => {
+      depositDoc.status = 'FAILED';
+      await depositDoc.save();
+      return next(ApiError.internal('Failed to generate payment gateway URL.'));
+    } catch (err) {
+      depositDoc.status = 'FAILED';
+      await depositDoc.save().catch(() => {});
       console.error('SSLCommerz Init Error:', err);
       return next(ApiError.internal('Payment gateway initialization failed.'));
-    });
-
+    }
   } catch (err) {
     next(err);
   }
 };
 
 /**
- * POST /api/wallet/deposit/success
- * Public callback from SSLCommerz. Validates transaction and updates wallet.
+ * Verifies an SSLCommerz wallet deposit against both the gateway and the
+ * authoritative server-side WalletDeposit intent, then credits atomically.
  */
-const depositSuccess = async (req, res, next) => {
+const verifyAndSettleDeposit = async ({ tran_id, val_id }) => {
+  if (typeof tran_id !== 'string') {
+    return { ok: false, reason: 'invalid_tran_id' };
+  }
+
+  const cleanTranId = tran_id.trim();
+  if (!TRAN_ID_REGEX.test(cleanTranId)) {
+    return { ok: false, reason: 'invalid_tran_id' };
+  }
+
+  const depositRecord = await WalletDeposit.findOne({ tran_id: cleanTranId });
+  if (!depositRecord) {
+    return { ok: false, reason: 'not_found' };
+  }
+
+  if (depositRecord.status === 'COMPLETED') {
+    return { ok: true, alreadyProcessed: true };
+  }
+
+  if (depositRecord.status !== 'PENDING') {
+    return { ok: false, reason: 'not_pending' };
+  }
+
+  const sslcz = new SSLCommerzPayment(store_id, store_passwd, is_live);
+  const validationResponse = await sslcz.transactionQueryByTransactionId({
+    tran_id: depositRecord.tran_id,
+  });
+
+  const elements = Array.isArray(validationResponse?.element)
+    ? validationResponse.element
+    : [];
+  const cleanValId = typeof val_id === 'string' ? val_id.trim() : '';
+
+  const matched = elements.find((el) => {
+    if (!el || !['VALID', 'VALIDATED'].includes(el.status)) return false;
+    if (el.tran_id && String(el.tran_id).trim() !== depositRecord.tran_id) return false;
+
+    const gwAmount = parseFloat(el.amount);
+    if (!Number.isFinite(gwAmount) || Math.abs(gwAmount - depositRecord.amount) > 0.01) {
+      return false;
+    }
+
+    const gwCurrency = el.currency_type || el.currency;
+    if (gwCurrency && String(gwCurrency).toUpperCase() !== depositRecord.currency) {
+      return false;
+    }
+
+    if (el.store_id && store_id && el.store_id !== store_id) {
+      return false;
+    }
+
+    if (cleanValId && el.val_id && String(el.val_id).trim() !== cleanValId) {
+      return false;
+    }
+
+    return true;
+  });
+
+  if (!matched) {
+    return { ok: false, reason: 'validation_failed' };
+  }
+
   const session = await mongoose.startSession();
   session.startTransaction();
 
   try {
-    const { tran_id, val_id, amount, status, value_a, value_b } = req.body;
-    
-    // Double check with SSLCommerz to prevent spoofing
-    const sslcz = new SSLCommerzPayment(store_id, store_passwd, is_live);
-    const validationResponse = await sslcz.transactionQueryByTransactionId({ tran_id });
-    
-    const isValid = validationResponse && 
-                   validationResponse.element && 
-                   validationResponse.element.length > 0 &&
-                   (validationResponse.element[0].status === 'VALID' || validationResponse.element[0].status === 'VALIDATED');
+    const claimed = await WalletDeposit.findOneAndUpdate(
+      { _id: depositRecord._id, status: 'PENDING' },
+      {
+        $set: {
+          status: 'COMPLETED',
+          val_id: String(matched.val_id || cleanValId || ''),
+          completedAt: new Date(),
+        },
+      },
+      { new: true, session }
+    );
 
-    if (!isValid) {
+    if (!claimed) {
       await session.abortTransaction();
-      return res.redirect(`${CLIENT_URL}/wallet?payment=failed`);
+      return { ok: true, alreadyProcessed: true };
     }
 
-    const userId = value_a;
-    const depositAmount = parseFloat(value_b);
-
-    // Idempotency: Check if this transaction was already processed
-    const existing = await Transaction.findOne({ description: { $regex: tran_id } });
-    if (existing) {
-      await session.abortTransaction();
-      // Already processed, redirect to success
-      return res.redirect(`${CLIENT_URL}/wallet?payment=success`);
-    }
-
-    // Process the deposit
     await Transaction.record(session, {
-      userId: userId,
+      userId: claimed.user,
       type: 'DEPOSIT',
-      amount: depositAmount,
+      amount: claimed.amount,
       walletField: 'balance',
       operation: 'increment',
-      initiatedBy: userId,
-      description: `Wallet top-up of ৳${depositAmount} (TXN: ${tran_id})`,
+      initiatedBy: claimed.user,
+      description: `Wallet top-up of ৳${claimed.amount} (TXN: ${claimed.tran_id})`,
     });
 
     await session.commitTransaction();
-    return res.redirect(`${CLIENT_URL}/wallet?payment=success`);
-
+    return { ok: true, alreadyProcessed: false, amount: claimed.amount };
   } catch (err) {
     await session.abortTransaction();
-    console.error("Deposit Success Processing Error:", err);
-    return res.redirect(`${CLIENT_URL}/wallet?payment=failed`);
+    throw err;
   } finally {
     session.endSession();
+  }
+};
+
+/**
+ * POST /api/wallet/deposit/success
+ * Public callback from SSLCommerz. Validates transaction against server intent and updates wallet.
+ */
+const depositSuccess = async (req, res) => {
+  const clientUrl = getTrustedPrimaryClientUrl();
+  try {
+    const result = await verifyAndSettleDeposit({
+      tran_id: req.body?.tran_id,
+      val_id: req.body?.val_id,
+    });
+
+    if (!result.ok) {
+      return res.redirect(`${clientUrl}/wallet?payment=failed`);
+    }
+
+    return res.redirect(`${clientUrl}/wallet?payment=success`);
+  } catch (err) {
+    console.error('Deposit Success Processing Error:', err);
+    return res.redirect(`${clientUrl}/wallet?payment=failed`);
+  }
+};
+
+/**
+ * POST /api/wallet/deposit/ipn
+ * Public IPN webhook from SSLCommerz for wallet deposits.
+ */
+const depositIpn = async (req, res) => {
+  try {
+    const result = await verifyAndSettleDeposit({
+      tran_id: req.body?.tran_id,
+      val_id: req.body?.val_id,
+    });
+
+    if (!result.ok) {
+      if (req._markIdempotencyFailed) await req._markIdempotencyFailed();
+      return res.status(200).json({
+        status: 'fail',
+        message: 'Deposit validation failed.',
+      });
+    }
+
+    return res.status(200).json({
+      status: 'success',
+      message: result.alreadyProcessed
+        ? 'Deposit already processed.'
+        : 'Deposit verified and credited.',
+    });
+  } catch (err) {
+    if (req._markIdempotencyFailed) await req._markIdempotencyFailed();
+    console.error('Deposit IPN Processing Error:', err);
+    return res.status(200).json({
+      status: 'fail',
+      message: 'Deposit processing error.',
+    });
   }
 };
 
@@ -180,14 +301,14 @@ const depositSuccess = async (req, res, next) => {
  * POST /api/wallet/deposit/fail
  */
 const depositFail = (req, res) => {
-  return res.redirect(`${CLIENT_URL}/wallet?payment=failed`);
+  return res.redirect(`${getTrustedPrimaryClientUrl()}/wallet?payment=failed`);
 };
 
 /**
  * POST /api/wallet/deposit/cancel
  */
 const depositCancel = (req, res) => {
-  return res.redirect(`${CLIENT_URL}/wallet?payment=failed`);
+  return res.redirect(`${getTrustedPrimaryClientUrl()}/wallet?payment=failed`);
 };
 
 
@@ -204,8 +325,8 @@ const getTransactions = async (req, res, next) => {
     const filter = { user: req.user._id };
 
     // Optional filter by type
-    if (req.query.type) {
-      filter.type = req.query.type.toUpperCase();
+    if (typeof req.query.type === 'string' && req.query.type.trim()) {
+      filter.type = req.query.type.trim().toUpperCase();
     }
 
     const [transactions, total] = await Promise.all([
@@ -246,8 +367,13 @@ const withdraw = async (req, res, next) => {
   try {
     const { amount } = req.body;
 
+    if (typeof amount !== 'number' && typeof amount !== 'string') {
+      await session.abortTransaction();
+      return next(ApiError.badRequest('Amount must be a positive number.'));
+    }
+
     const parsed = parseFloat(amount);
-    if (!amount || isNaN(parsed) || parsed <= 0) {
+    if (!Number.isFinite(parsed) || parsed <= 0) {
       await session.abortTransaction();
       return next(ApiError.badRequest('Amount must be a positive number.'));
     }
@@ -299,6 +425,7 @@ module.exports = {
   getBalance, 
   deposit, 
   depositSuccess, 
+  depositIpn,
   depositFail, 
   depositCancel, 
   withdraw, 

@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const Question = require('../models/Question.model');
 const Product  = require('../models/Product.model');
 const ApiError = require('../utils/apiError');
@@ -8,6 +9,9 @@ const ApiError = require('../utils/apiError');
  */
 const getProductQuestions = async (req, res, next) => {
   try {
+    if (!mongoose.isValidObjectId(req.params.productId)) {
+      return next(ApiError.badRequest('Invalid product ID.'));
+    }
     const page  = Math.max(1, parseInt(req.query.page, 10) || 1);
     const limit = Math.min(20, parseInt(req.query.limit, 10) || 10);
     const skip  = (page - 1) * limit;
@@ -49,7 +53,7 @@ const askQuestion = async (req, res, next) => {
   try {
     const { question } = req.body;
 
-    if (!question || question.trim().length < 5) {
+    if (typeof question !== 'string' || question.trim().length < 5) {
       return next(ApiError.badRequest('Question must be at least 5 characters.'));
     }
     if (question.trim().length > 500) {
@@ -88,7 +92,7 @@ const answerQuestion = async (req, res, next) => {
   try {
     const { answer } = req.body;
 
-    if (!answer || answer.trim().length < 2) {
+    if (typeof answer !== 'string' || answer.trim().length < 2) {
       return next(ApiError.badRequest('Answer cannot be empty.'));
     }
     if (answer.trim().length > 1000) {

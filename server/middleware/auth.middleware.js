@@ -10,16 +10,41 @@ const User = require('../models/User.model');
  *
  * Expected header: Authorization: Bearer <token>
  */
+const extractCookieToken = (cookieHeader, cookieName = 'jwt') => {
+  if (!cookieHeader || typeof cookieHeader !== 'string') return null;
+  const parts = cookieHeader.split(';');
+  for (const part of parts) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    if (part.slice(0, idx).trim() === cookieName) {
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+};
+
 const protect = async (req, res, next) => {
   try {
-    // 1. Extract token
+    // 1. Extract token (Authorization header or httpOnly cookie fallback)
     const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return next(ApiError.unauthorized('No token provided. Please log in.'));
+    let token = null;
+
+    if (authHeader !== undefined) {
+      if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
+        return next(ApiError.unauthorized('Malformed token.'));
+      }
+      token = authHeader.split(' ')[1];
+    } else {
+      token = extractCookieToken(req.headers.cookie, 'jwt');
     }
 
-    const token = authHeader.split(' ')[1];
-    if (!token) return next(ApiError.unauthorized('Malformed token.'));
+    if (!token) {
+      return next(ApiError.unauthorized('No token provided. Please log in.'));
+    }
 
     // 2. Verify signature + expiry
     const decoded = verifyToken(token);

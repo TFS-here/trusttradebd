@@ -7,6 +7,7 @@ import { useFeedback } from '../../context/FeedbackContext';
 import { useProduct } from '../../hooks/useProduct';
 import { productApi } from '../../api/productApi';
 import { adminApi } from '../../api/adminApi';
+import { getSafeImageSrc } from '../../utils/safeUrl';
 import StockBadge from '../../components/product/StockBadge';
 import ProductCard from '../../components/product/ProductCard';
 import ReviewSection from '../../components/review/ReviewSection';
@@ -23,11 +24,12 @@ const getInitials = (name = '') => {
 
 const SellerAvatar = ({ seller }) => {
   const [failed, setFailed] = useState(false);
+  const safeAvatar = getSafeImageSrc(seller?.avatar, null);
 
-  if (seller?.avatar && !failed) {
+  if (safeAvatar && !failed) {
     return (
       <img
-        src={seller.avatar}
+        src={safeAvatar}
         alt={seller.name || 'Seller'}
         onError={() => setFailed(true)}
         className="w-10 h-10 rounded-md object-cover border border-border-hairline-light dark:border-border-hairline shrink-0"
@@ -232,7 +234,7 @@ const ProductDetail = () => {
         <div className="space-y-3">
           <div className="aspect-square rounded-md overflow-hidden bg-surface-light dark:bg-surface border border-border-light dark:border-border">
             <img
-              src={images?.[selectedImage] || '/placeholder-product.jpg'}
+              src={getSafeImageSrc(images?.[selectedImage])}
               alt={title}
               className="w-full h-full object-cover"
               onError={(e) => {
@@ -255,7 +257,7 @@ const ProductDetail = () => {
                       : 'border-border-light dark:border-border hover:border-ink-tertiary-light dark:hover:border-ink-tertiary'
                   }`}
                 >
-                  <img src={img} alt="" className="w-full h-full object-cover" />
+                  <img src={getSafeImageSrc(img)} alt="" className="w-full h-full object-cover" />
                 </button>
               ))}
             </div>

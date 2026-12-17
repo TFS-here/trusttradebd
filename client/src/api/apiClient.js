@@ -11,12 +11,30 @@ const apiClient = axios.create({
 });
 
 // ── Request Interceptor: Attach JWT ──────────────────────────────
+const isAdminApiRequest = (config) => {
+  if (config.headers?.['x-admin-auth'] === 'true') return true;
+  if (config.url?.startsWith('/admin')) return true;
+  if (
+    config.url?.startsWith('/disputes') &&
+    typeof window !== 'undefined' &&
+    window.location.pathname.startsWith('/admin')
+  ) {
+    return true;
+  }
+  return false;
+};
+
 apiClient.interceptors.request.use(
   (config) => {
-    const isAdminRoute = config.url?.includes('/admin');
+    const isAdminRoute = isAdminApiRequest(config);
+    if (config.headers && 'x-admin-auth' in config.headers) {
+      delete config.headers['x-admin-auth'];
+    }
+    config._isAdminRequest = isAdminRoute;
+
     const token = isAdminRoute
-      ? localStorage.getItem('tt_admin_token') || localStorage.getItem('tt_token')
-      : localStorage.getItem('tt_token') || localStorage.getItem('tt_admin_token');
+      ? localStorage.getItem('tt_admin_token')
+      : localStorage.getItem('tt_token');
 
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
@@ -31,7 +49,7 @@ apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
     const status = error.response?.status;
-    const isUrlAdmin = error.config?.url?.includes('/admin');
+    const isUrlAdmin = Boolean(error.config?._isAdminRequest || error.config?.url?.startsWith('/admin'));
 
     if (status === 401) {
       if (isUrlAdmin) {

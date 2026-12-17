@@ -4,7 +4,10 @@ const User = require('../models/User.model');
 const { generateToken } = require('../utils/generateToken');
 const { sendVerificationEmail, sendPasswordResetEmail } = require('../utils/sendEmail');
 const ApiError = require('../utils/apiError');
+const { isSafeHttpsUrl } = require('../utils/urlSecurity');
 const validator = require('validator');
+
+const MAX_OTP_ATTEMPTS = 5;
 
 // ── Helpers ───────────────────────────────────────────────────────
 
@@ -58,7 +61,7 @@ const sendAuthResponse = (res, statusCode, user) => {
  * Generates a 6-digit OTP, returns the plaintext + bcrypt hash.
  */
 const generateOtp = async () => {
-  const otp = String(Math.floor(100000 + Math.random() * 900000)); // 6 digits
+  const otp = String(crypto.randomInt(100000, 1000000)); // 6 digits
   const hash = await bcrypt.hash(otp, 10);
   return { otp, hash };
 };
@@ -78,13 +81,13 @@ const register = async (req, res, next) => {
     // ── Input validation ─────────────────────────────────────────
     const errors = [];
 
-    if (!name || name.trim().length < 2)
+    if (typeof name !== 'string' || name.trim().length < 2)
       errors.push({ field: 'name', message: 'Name must be at least 2 characters.' });
 
-    if (!email || !validator.isEmail(email))
+    if (typeof email !== 'string' || !validator.isEmail(email))
       errors.push({ field: 'email', message: 'Please provide a valid email.' });
 
-    if (!password || password.length < 8)
+    if (typeof password !== 'string' || password.length < 8)
       errors.push({ field: 'password', message: 'Password must be at least 8 characters.' });
 
     // Password strength: at least one uppercase, one lowercase, one digit
@@ -103,16 +106,26 @@ const register = async (req, res, next) => {
     if (errors.length > 0) return next(ApiError.badRequest('Validation failed.', errors));
 
     // ── Check email uniqueness ────────────────────────────────────
-    const existing = await User.findOne({ email: email.toLowerCase().trim() });
+    const existing = await User.findOne({ email: email.toLowerCase().trim() }).select(
+      '+emailVerifyOtp +emailVerifyExpires +emailVerifyAttempts'
+    );
     if (existing) {
-      // If user registered but never verified, allow re-registration (resend OTP)
+      // If user registered but never verified, allow re-registration (enforce 60s cooldown)
       if (!existing.isVerified) {
+        if (existing.emailVerifyExpires && existing.emailVerifyExpires > new Date(Date.now() + 9 * 60 * 1000)) {
+          return next(ApiError.badRequest('Please wait 60 seconds before requesting a new code.'));
+        }
         const { otp, hash } = await generateOtp();
         existing.emailVerifyOtp = hash;
         existing.emailVerifyExpires = new Date(Date.now() + 10 * 60 * 1000); // 10 min
+        existing.emailVerifyAttempts = 0;
         await existing.save({ validateBeforeSave: false });
 
-        await sendVerificationEmail(existing.email, otp, existing.name);
+        try {
+          await sendVerificationEmail(existing.email, otp, existing.name);
+        } catch (emailErr) {
+          console.error('Failed to resend verification email:', emailErr.message);
+        }
 
         return res.status(200).json({
           status: 'pending',
@@ -176,19 +189,23 @@ const verifyEmail = async (req, res, next) => {
   try {
     const { email, otp } = req.body;
 
-    if (!email || !otp) {
+    if (
+      typeof email !== 'string' ||
+      !email.trim() ||
+      (typeof otp !== 'string' && typeof otp !== 'number') ||
+      !String(otp).trim()
+    ) {
       return next(ApiError.badRequest('Email and verification code are required.'));
     }
 
     const user = await User.findOne({ email: email.toLowerCase().trim() }).select(
-      '+emailVerifyOtp +emailVerifyExpires'
+      '+emailVerifyOtp +emailVerifyExpires +emailVerifyAttempts'
     );
 
     if (!user) return next(ApiError.notFound('User'));
 
     if (user.isVerified) {
-      // Already verified — just log them in
-      return sendAuthResponse(res, 200, user);
+      return next(ApiError.badRequest('Email is already verified. Please log in with your password.'));
     }
 
     // Check expiry
@@ -196,9 +213,19 @@ const verifyEmail = async (req, res, next) => {
       return next(ApiError.badRequest('Verification code has expired. Please request a new one.'));
     }
 
-    // Compare OTP
+    // Compare OTP with per-account attempt limit
     const isMatch = await bcrypt.compare(String(otp).trim(), user.emailVerifyOtp);
     if (!isMatch) {
+      const nextAttempts = (user.emailVerifyAttempts || 0) + 1;
+      if (nextAttempts >= MAX_OTP_ATTEMPTS) {
+        user.emailVerifyOtp = undefined;
+        user.emailVerifyExpires = undefined;
+        user.emailVerifyAttempts = 0;
+        await user.save({ validateBeforeSave: false });
+        return next(ApiError.badRequest('Too many failed attempts. Please request a new verification code.'));
+      }
+      user.emailVerifyAttempts = nextAttempts;
+      await user.save({ validateBeforeSave: false });
       return next(ApiError.badRequest('Invalid verification code.'));
     }
 
@@ -206,6 +233,7 @@ const verifyEmail = async (req, res, next) => {
     user.isVerified = true;
     user.emailVerifyOtp = undefined;
     user.emailVerifyExpires = undefined;
+    user.emailVerifyAttempts = 0;
     await user.save({ validateBeforeSave: false });
 
     return sendAuthResponse(res, 200, user);
@@ -223,10 +251,12 @@ const resendOtp = async (req, res, next) => {
   try {
     const { email } = req.body;
 
-    if (!email) return next(ApiError.badRequest('Email is required.'));
+    if (typeof email !== 'string' || !email.trim()) {
+      return next(ApiError.badRequest('Email is required.'));
+    }
 
     const user = await User.findOne({ email: email.toLowerCase().trim() }).select(
-      '+emailVerifyOtp +emailVerifyExpires'
+      '+emailVerifyOtp +emailVerifyExpires +emailVerifyAttempts'
     );
 
     if (!user) return next(ApiError.notFound('User'));
@@ -242,6 +272,7 @@ const resendOtp = async (req, res, next) => {
     const { otp, hash } = await generateOtp();
     user.emailVerifyOtp = hash;
     user.emailVerifyExpires = new Date(Date.now() + 10 * 60 * 1000);
+    user.emailVerifyAttempts = 0;
     await user.save({ validateBeforeSave: false });
 
     try {
@@ -269,7 +300,7 @@ const login = async (req, res, next) => {
   try {
     const { email, password } = req.body;
 
-    if (!email || !password) {
+    if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
       return next(ApiError.badRequest('Email and password are required.'));
     }
 
@@ -364,7 +395,16 @@ const updateProfile = async (req, res, next) => {
       updates.phone = phone.trim();
     }
 
-    if (avatar !== undefined) updates.avatar = avatar.trim();
+    if (avatar !== undefined) {
+      if (typeof avatar !== 'string') {
+        return next(ApiError.badRequest('Invalid avatar URL.'));
+      }
+      const trimmedAvatar = avatar.trim();
+      if (trimmedAvatar && !isSafeHttpsUrl(trimmedAvatar, { requireHttps: true })) {
+        return next(ApiError.badRequest('Avatar must be a valid HTTPS URL.'));
+      }
+      updates.avatar = trimmedAvatar;
+    }
 
     // Seller profile updates
     if (req.user.role === 'seller') {
@@ -458,20 +498,30 @@ const logout = (req, res) => {
 const forgotPassword = async (req, res, next) => {
   try {
     const { email } = req.body;
-    if (!email) return next(ApiError.badRequest('Email is required.'));
+    if (typeof email !== 'string' || !email.trim()) {
+      return next(ApiError.badRequest('Email is required.'));
+    }
 
-    const user = await User.findOne({ email: email.toLowerCase().trim() });
+    const user = await User.findOne({ email: email.toLowerCase().trim() }).select(
+      '+passwordResetExpires'
+    );
     if (!user) {
       // Don't leak whether the email exists, just return success
       return res.status(200).json({ status: 'success', message: 'If that email exists, a reset code has been sent.' });
     }
 
+    // 60-second cooldown to prevent OTP flooding without leaking account existence
+    if (user.passwordResetExpires && user.passwordResetExpires > new Date(Date.now() + 14 * 60 * 1000)) {
+      return res.status(200).json({ status: 'success', message: 'If that email exists, a reset code has been sent.' });
+    }
+
     // Generate 6-digit OTP
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const otp = String(crypto.randomInt(100000, 1000000));
     
     // Hash and save OTP
     user.passwordResetToken = crypto.createHash('sha256').update(otp).digest('hex');
     user.passwordResetExpires = Date.now() + 15 * 60 * 1000; // 15 mins
+    user.passwordResetAttempts = 0;
     await user.save({ validateBeforeSave: false });
 
     // Send email
@@ -481,6 +531,7 @@ const forgotPassword = async (req, res, next) => {
     } catch (err) {
       user.passwordResetToken = undefined;
       user.passwordResetExpires = undefined;
+      user.passwordResetAttempts = 0;
       await user.save({ validateBeforeSave: false });
       return next(ApiError.internal('There was an error sending the email. Try again later.'));
     }
@@ -496,19 +547,41 @@ const forgotPassword = async (req, res, next) => {
 const resetPassword = async (req, res, next) => {
   try {
     const { email, otp, newPassword } = req.body;
-    if (!email || !otp || !newPassword) {
+    if (
+      typeof email !== 'string' ||
+      !email.trim() ||
+      (typeof otp !== 'string' && typeof otp !== 'number') ||
+      !String(otp).trim() ||
+      typeof newPassword !== 'string'
+    ) {
       return next(ApiError.badRequest('Email, OTP, and new password are required.'));
     }
 
-    const hashedToken = crypto.createHash('sha256').update(otp).digest('hex');
-    
-    const user = await User.findOne({
-      email: email.toLowerCase().trim(),
-      passwordResetToken: hashedToken,
-      passwordResetExpires: { $gt: Date.now() }
-    });
+    const user = await User.findOne({ email: email.toLowerCase().trim() }).select(
+      '+passwordResetToken +passwordResetExpires +passwordResetAttempts'
+    );
 
-    if (!user) {
+    if (!user || !user.passwordResetToken || !user.passwordResetExpires || user.passwordResetExpires <= Date.now()) {
+      return next(ApiError.badRequest('OTP is invalid or has expired.'));
+    }
+
+    const hashedToken = crypto.createHash('sha256').update(String(otp).trim()).digest('hex');
+    const providedBuf = Buffer.from(hashedToken, 'utf8');
+    const storedBuf = Buffer.from(String(user.passwordResetToken), 'utf8');
+    const isValidToken =
+      providedBuf.length === storedBuf.length && crypto.timingSafeEqual(providedBuf, storedBuf);
+
+    if (!isValidToken) {
+      const nextAttempts = (user.passwordResetAttempts || 0) + 1;
+      if (nextAttempts >= MAX_OTP_ATTEMPTS) {
+        user.passwordResetToken = undefined;
+        user.passwordResetExpires = undefined;
+        user.passwordResetAttempts = 0;
+        await user.save({ validateBeforeSave: false });
+        return next(ApiError.badRequest('Too many failed attempts. Please request a new reset code.'));
+      }
+      user.passwordResetAttempts = nextAttempts;
+      await user.save({ validateBeforeSave: false });
       return next(ApiError.badRequest('OTP is invalid or has expired.'));
     }
 
@@ -522,6 +595,7 @@ const resetPassword = async (req, res, next) => {
     user.password = newPassword;
     user.passwordResetToken = undefined;
     user.passwordResetExpires = undefined;
+    user.passwordResetAttempts = 0;
     await user.save();
 
     return res.status(200).json({ status: 'success', message: 'Password reset successful.' });

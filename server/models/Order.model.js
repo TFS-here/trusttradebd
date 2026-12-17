@@ -27,11 +27,12 @@ const ESCROW_STATES = [
   'ON_HOLD',
   'RELEASED',
   'REFUNDED',
-  'RETURNED' // Terminal state for resolved disputes
+  'RETURNED', // Terminal state for resolved disputes
+  'EXPIRED',  // Terminal state for abandoned unpaid gateway orders
 ];
 
 const VALID_TRANSITIONS = {
-  PENDING_PAYMENT: ['LOCKED'],
+  PENDING_PAYMENT: ['LOCKED', 'EXPIRED'],
   LOCKED: ['SHIPPED', 'REFUNDED'], // e.g., cancelled by buyer before shipping
   SHIPPED: ['DELIVERED', 'ON_HOLD'],
   DELIVERED: ['RELEASED', 'ON_HOLD'],
@@ -39,6 +40,7 @@ const VALID_TRANSITIONS = {
   RELEASED: [], // terminal
   REFUNDED: [], // terminal
   RETURNED: [], // terminal
+  EXPIRED: [],  // terminal
 };
 
 const orderItemSchema = new mongoose.Schema(

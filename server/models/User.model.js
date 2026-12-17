@@ -113,11 +113,21 @@ const userSchema = new mongoose.Schema(
       type: Date,
       select: false,
     },
+    emailVerifyAttempts: {
+      type: Number,
+      default: 0,
+      select: false,
+    },
 
-    // ── Password reset (future) ───────────────────────────────────
+    // ── Password reset ────────────────────────────────────────────
     passwordChangedAt: Date,
-    passwordResetToken: String,
-    passwordResetExpires: Date,
+    passwordResetToken: { type: String, select: false },
+    passwordResetExpires: { type: Date, select: false },
+    passwordResetAttempts: {
+      type: Number,
+      default: 0,
+      select: false,
+    },
   },
   {
     timestamps: true, // createdAt, updatedAt

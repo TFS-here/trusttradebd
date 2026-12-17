@@ -1,10 +1,8 @@
 import { useState, useRef, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { Film, Upload, X } from 'lucide-react';
-import axios from 'axios';
+import apiClient from '../../api/apiClient';
 import Button from '../ui/Button';
-
-const API = import.meta.env.VITE_API_URL || '/api';
 
 /**
  * DisputeForm (Level 2 modal)
@@ -52,15 +50,14 @@ const DisputeForm = ({ orderId, onSuccess, onCancel }) => {
     }
 
     setError('');
-    const token = localStorage.getItem('tt_token');
 
     try {
       setUploading(true);
       setUploadProgress(0);
       const formData = new FormData();
       formData.append('video', videoFile);
-      const uploadRes = await axios.post(`${API}/upload/video`, formData, {
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'multipart/form-data' },
+      const uploadRes = await apiClient.post('/upload/video', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
         onUploadProgress: (evt) => {
           if (evt.total) {
             setUploadProgress(Math.round((evt.loaded * 100) / evt.total));
@@ -71,11 +68,11 @@ const DisputeForm = ({ orderId, onSuccess, onCancel }) => {
       setUploading(false);
 
       setSubmitting(true);
-      await axios.post(
-        `${API}/disputes`,
-        { orderId, reason: reason.trim(), unboxingVideoUrl: videoUrl },
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
+      await apiClient.post('/disputes', {
+        orderId,
+        reason: reason.trim(),
+        unboxingVideoUrl: videoUrl,
+      });
 
       onSuccess();
     } catch (err) {

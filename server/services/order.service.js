@@ -7,6 +7,7 @@ const ApiError = require('../utils/apiError');
 const { sendOrderConfirmationEmail, sendOrderDeliveredEmail } = require('../utils/sendEmail');
 const pathaoService = require('./pathao.service');
 const env = require('../config/env');
+const { getTrustedPrimaryClientUrl } = require('../utils/urlSecurity');
 
 /**
  * Shape an order for API responses — populate refs cleanly.
@@ -122,13 +123,23 @@ class OrderService {
   /**
    * Place an order paid directly from Buyer Wallet (Escrow LOCKED immediately)
    */
-  static async placeWalletOrder({ buyerUser, items, shippingAddress, clientOrigin }) {
+  static async placeWalletOrder({ buyerUser, items, shippingAddress }) {
     const session = await mongoose.startSession();
     session.startTransaction();
 
     try {
       if (!shippingAddress?.address || !shippingAddress?.city || !shippingAddress?.phone) {
         throw ApiError.badRequest('Shipping address (address, city, phone) is required.');
+      }
+
+      const pendingCount = await Order.countDocuments({
+        buyer: buyerUser._id,
+        escrowStatus: 'PENDING_PAYMENT',
+      }).session(session);
+      if (pendingCount >= 5) {
+        throw ApiError.badRequest(
+          'You already have 5 unpaid pending orders. Complete or wait for them to clear before creating another.'
+        );
       }
 
       const { orderItems, totalAmount, sellerId } = await validateAndPrepareItems(
@@ -200,9 +211,8 @@ class OrderService {
 
       const populated = await populateOrder(Order.findById(order._id));
 
-      // Asynchronous email notification
-      const frontendUrl = clientOrigin || env.CLIENT_URL;
-      const orderUrl = `${frontendUrl}/orders/${order._id}`;
+      // Asynchronous email notification (always use trusted configured frontend origin)
+      const orderUrl = `${getTrustedPrimaryClientUrl()}/orders/${order._id}`;
       sendOrderConfirmationEmail(buyer.email, buyer.name, populated, orderUrl).catch((err) =>
         console.error('Failed to send order confirmation email:', err)
       );
@@ -226,6 +236,16 @@ class OrderService {
     try {
       if (!shippingAddress?.address || !shippingAddress?.city || !shippingAddress?.phone) {
         throw ApiError.badRequest('Shipping address (address, city, phone) is required.');
+      }
+
+      const pendingCount = await Order.countDocuments({
+        buyer: buyerUser._id,
+        escrowStatus: 'PENDING_PAYMENT',
+      }).session(session);
+      if (pendingCount >= 5) {
+        throw ApiError.badRequest(
+          'You already have 5 unpaid pending orders. Complete or wait for them to clear before creating another.'
+        );
       }
 
       const { orderItems, totalAmount, sellerId } = await validateAndPrepareItems(
@@ -304,7 +324,11 @@ class OrderService {
         throw ApiError.forbidden('Only the seller can mark an order as shipped.');
       }
 
-      order.transitionEscrow('SHIPPED', sellerUser, note || 'Order shipped via Pathao Sandbox.');
+      const safeNote =
+        typeof note === 'string' && note.trim()
+          ? note.trim().slice(0, 500)
+          : 'Order shipped via Pathao Sandbox.';
+      order.transitionEscrow('SHIPPED', sellerUser, safeNote);
 
       const sellerDoc = await mongoose.model('User').findById(order.seller).session(session);
       try {
@@ -342,7 +366,9 @@ class OrderService {
         throw ApiError.forbidden('Only the buyer can confirm delivery.');
       }
 
-      order.transitionEscrow('DELIVERED', buyerUser, 'Buyer confirmed receipt.');
+      if (order.escrowStatus === 'SHIPPED') {
+        order.transitionEscrow('DELIVERED', buyerUser, 'Buyer confirmed receipt.');
+      }
       order.transitionEscrow('RELEASED', buyerUser, 'Funds released to seller automatically on delivery confirmation.');
 
       const { sellerReceives, platformFee } = await releaseFunds(session, {
@@ -442,7 +468,9 @@ class OrderService {
     if (user.role === 'buyer') filter.buyer = user._id;
     else if (user.role === 'seller') filter.seller = user._id;
 
-    if (query.status) filter.escrowStatus = query.status.toUpperCase();
+    if (typeof query.status === 'string' && query.status.trim()) {
+      filter.escrowStatus = query.status.trim().toUpperCase();
+    }
 
     const [orders, total] = await Promise.all([
       populateOrder(Order.find(filter)).sort({ createdAt: -1 }).skip(skip).limit(limit),
@@ -522,13 +550,12 @@ class OrderService {
   /**
    * Fire-and-forget notification when courier delivers an order and opens the 24h inspection window.
    */
-  static notifyOrderDelivered(orderId, clientOrigin) {
+  static notifyOrderDelivered(orderId) {
     Order.findById(orderId)
       .populate('buyer', 'name email')
       .then((populated) => {
         if (!populated?.buyer?.email) return null;
-        const frontendUrl = clientOrigin || env.CLIENT_URL;
-        const orderUrl = `${frontendUrl}/orders/${populated._id}`;
+        const orderUrl = `${getTrustedPrimaryClientUrl()}/orders/${populated._id}`;
         return sendOrderDeliveredEmail(
           populated.buyer.email,
           populated.buyer.name,

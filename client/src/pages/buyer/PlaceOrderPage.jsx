@@ -3,6 +3,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import { orderApi, walletApi } from '../../api/orderApi';
 import { useAuth } from '../../context/AuthContext';
 import { useCart } from '../../context/CartContext';
+import { getSafeImageSrc } from '../../utils/safeUrl';
 import Button from '../../components/ui/Button';
 
 const AddressField = ({ label, name, placeholder, required = true, address, setAddress, fieldErrors }) => {
@@ -187,7 +188,7 @@ const PlaceOrderPage = () => {
               {cartItems.map((item) => (
                 <div key={item._id} className="flex items-center gap-3 py-3">
                   <img
-                    src={item.image || '/placeholder-product.jpg'}
+                    src={getSafeImageSrc(item.image)}
                     alt={item.title}
                     className="w-12 h-12 rounded-sm object-cover bg-canvas-light dark:bg-surface-raised border border-border-hairline-light dark:border-border-hairline shrink-0"
                     onError={(e) => {

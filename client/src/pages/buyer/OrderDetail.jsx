@@ -3,7 +3,9 @@ import { useParams } from 'react-router-dom';
 import { AnimatePresence } from 'framer-motion';
 import { Download, MessageSquare, RefreshCw } from 'lucide-react';
 import { orderApi } from '../../api/orderApi';
+import { adminApi } from '../../api/adminApi';
 import { useFeedback } from '../../context/FeedbackContext';
+import { getSafeImageSrc } from '../../utils/safeUrl';
 import EscrowTracker from '../../components/product/EscrowTracker';
 import WriteReview from '../../components/review/WriteReview';
 import OrderChat from '../../components/chat/OrderChat';
@@ -21,11 +23,12 @@ const getInitials = (name = '') => {
 
 const PartyAvatar = ({ party, displayName }) => {
   const [failed, setFailed] = useState(false);
+  const safeAvatar = getSafeImageSrc(party?.avatar, null);
 
-  if (party?.avatar && !failed) {
+  if (safeAvatar && !failed) {
     return (
       <img
-        src={party.avatar}
+        src={safeAvatar}
         alt={displayName}
         onError={() => setFailed(true)}
         className="w-10 h-10 rounded-md object-cover border border-border-hairline-light dark:border-border-hairline shrink-0"
@@ -132,19 +135,7 @@ const OrderDetail = ({ role = 'buyer' }) => {
         setOrder(res.data.data.order);
         toast.success(res.data.message || 'Order marked as shipped');
       } else if (action === 'simulate_delivery') {
-        const token = localStorage.getItem('tt_admin_token');
-        const raw = await fetch(
-          `${import.meta.env.VITE_API_URL || '/api'}/admin/orders/${id}/simulate-status`,
-          {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${token}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({ status: 'Delivered' }),
-          }
-        ).then((r) => r.json());
-        if (raw.status !== 'success') throw new Error(raw.message);
+        const { data: raw } = await adminApi.simulateStatus(id, 'Delivered');
         await fetchOrder();
         toast.success(raw.message || 'Delivery simulated');
       }
@@ -379,7 +370,7 @@ const OrderDetail = ({ role = 'buyer' }) => {
               {items.map((item, i) => (
                 <div key={i} className="flex items-center gap-4 px-5 py-3.5">
                   <img
-                    src={item.image || '/placeholder-product.jpg'}
+                    src={getSafeImageSrc(item.image)}
                     alt={item.title}
                     className="w-12 h-12 rounded-sm object-cover bg-canvas-light dark:bg-surface-raised border border-border-hairline-light dark:border-border-hairline shrink-0"
                     onError={(e) => {

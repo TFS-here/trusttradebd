@@ -135,29 +135,50 @@ transactionSchema.statics.record = async function (
   }
 ) {
   const User = mongoose.model('User');
-
-  const user = await User.findById(userId).session(session);
-  if (!user) throw new Error(`User ${userId} not found for transaction.`);
-
-  const balanceBefore = user.wallet[walletField];
-  const newBalance =
-    operation === 'increment' ? balanceBefore + amount : balanceBefore - amount;
-
-  if (newBalance < 0) {
-    throw new Error(`Insufficient ${walletField}: ${balanceBefore} < ${amount}`);
+  const cleanAmount = parseFloat(Number(amount).toFixed(2));
+  if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+    throw new Error('Transaction amount must be positive.');
   }
 
-  user.wallet[walletField] = parseFloat(newBalance.toFixed(2));
-  await user.save({ session });
+  const fieldPath = `wallet.${walletField}`;
+  const delta = operation === 'increment' ? cleanAmount : -cleanAmount;
+  const query = { _id: userId };
+  if (operation === 'decrement') {
+    query[fieldPath] = { $gte: cleanAmount };
+  }
+
+  const updatedUser = await User.findOneAndUpdate(
+    query,
+    { $inc: { [fieldPath]: delta } },
+    { new: true, session }
+  );
+
+  if (!updatedUser) {
+    const exists = await User.exists({ _id: userId }).session(session);
+    if (!exists) {
+      throw new Error(`User ${userId} not found for transaction.`);
+    }
+    const current = await User.findById(userId).select('wallet').session(session);
+    const available = current?.wallet?.[walletField] ?? 0;
+    throw new Error(`Insufficient ${walletField}: ${available} < ${cleanAmount}`);
+  }
+
+  const rawAfter = Number(updatedUser.wallet[walletField] ?? 0);
+  const balanceAfter = parseFloat(rawAfter.toFixed(2));
+  if (rawAfter !== balanceAfter) {
+    updatedUser.wallet[walletField] = balanceAfter;
+    await updatedUser.save({ session });
+  }
+  const balanceBefore = parseFloat((balanceAfter - delta).toFixed(2));
 
   const [tx] = await this.create(
     [
       {
         user: userId,
         type,
-        amount,
-        balanceBefore: parseFloat(balanceBefore.toFixed(2)),
-        balanceAfter: parseFloat(newBalance.toFixed(2)),
+        amount: cleanAmount,
+        balanceBefore,
+        balanceAfter,
         description,
         order: orderId,
         initiatedBy: initiatedBy || userId,
@@ -167,7 +188,7 @@ transactionSchema.statics.record = async function (
     { session }
   );
 
-  return { transaction: tx, updatedUser: user };
+  return { transaction: tx, updatedUser };
 };
 
 const Transaction = mongoose.model('Transaction', transactionSchema);

@@ -19,6 +19,6 @@ services:
       - key: JWT_EXPIRES_IN
         value: 7d
       - key: CLIENT_URL
-        value: "*"
+        sync: false
       - key: API_URL
         sync: false

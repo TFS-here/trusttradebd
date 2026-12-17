@@ -17,7 +17,6 @@ const placeOrder = async (req, res, next) => {
       buyerUser: req.user,
       items: req.body.items,
       shippingAddress: req.body.shippingAddress,
-      clientOrigin: req.headers.origin,
     });
 
     return res.status(201).json({

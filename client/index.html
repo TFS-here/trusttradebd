@@ -7,28 +7,12 @@
     <meta name="description" content="Buy and sell safely with escrow protection." />
     <!-- Theme & Mobile UX -->
     <meta name="theme-color" content="#0D110F" />
-    <script>
-      (function () {
-        var root = document.documentElement;
-        var saved = null;
-        try { saved = localStorage.getItem('tt_theme'); } catch (e) {}
-        if (saved === 'light' || root.classList.contains('light')) {
-          root.classList.remove('dark');
-          root.classList.add('light');
-        } else {
-          root.classList.add('dark');
-        }
-      })();
-    </script>
+    <script src="/theme-init.js"></script>
 
     <!-- Google Fonts Optimization (Non-blocking with swap) -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Noto+Sans+Bengali:wght@400;500;600&display=swap" />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Noto+Sans+Bengali:wght@400;500;600&display=swap" media="print" onload="this.media='all'" />
-    <noscript>
-      <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Noto+Sans+Bengali:wght@400;500;600&display=swap" />
-    </noscript>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Noto+Sans+Bengali:wght@400;500;600&display=swap" />
 
     <!-- DNS-Prefetch for external image sources to eliminate TLS handshake latency -->
     <link rel="dns-prefetch" href="https://res.cloudinary.com" />

@@ -5,6 +5,7 @@ const Order = require('../models/Order.model');
 const Transaction = require('../models/Transaction.model');
 const Review = require('../models/Review.model');
 const SystemSetting = require('../models/SystemSetting.model');
+const Dispute = require('../models/Dispute.model');
 const { generateToken } = require('../utils/generateToken');
 const { releaseFunds, refundFunds } = require('../utils/escrow');
 const OrderService = require('../services/order.service');
@@ -23,7 +24,7 @@ const ApiError = require('../utils/apiError');
 const adminLogin = async (req, res, next) => {
   try {
     const { email, password } = req.body;
-    if (!email || !password) {
+    if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
       return next(ApiError.badRequest('Email and password are required.'));
     }
 
@@ -43,7 +44,7 @@ const adminLogin = async (req, res, next) => {
       return next(ApiError.forbidden('This admin account is disabled.'));
     }
 
-    const token = generateToken(user);
+    const token = generateToken(user, { expiresIn: '4h' });
 
     res.cookie('jwt', token, {
       httpOnly: true,
@@ -209,26 +210,35 @@ const getDashboard = async (req, res, next) => {
  */
 const getUsers = async (req, res, next) => {
   try {
-    const page  = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const limit = Math.min(100, parseInt(req.query.limit, 10) || 20);
-    const skip  = (page - 1) * limit;
+    const skip = (page - 1) * limit;
 
     const filter = { role: { $ne: 'admin' } }; // never expose admin accounts
 
-    if (req.query.role)      filter.role = req.query.role;
-    if (req.query.isBlocked) filter.isBlocked = req.query.isBlocked === 'true';
-    if (req.query.search) {
-      const re = new RegExp(req.query.search.trim(), 'i');
+    if (typeof req.query.role === 'string' && ['buyer', 'seller'].includes(req.query.role)) {
+      filter.role = req.query.role;
+    }
+    if (req.query.isBlocked !== undefined) {
+      filter.isBlocked = req.query.isBlocked === 'true';
+    }
+    if (typeof req.query.search === 'string' && req.query.search.trim()) {
+      const escaped = req.query.search.trim().slice(0, 100).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(escaped, 'i');
       filter.$or = [{ name: re }, { email: re }];
     }
 
     const SORT_MAP = {
-      newest:    { createdAt: -1 },
-      oldest:    { createdAt: 1 },
-      name:      { name: 1 },
-      balance:   { 'wallet.balance': -1 },
+      newest: { createdAt: -1 },
+      oldest: { createdAt: 1 },
+      name: { name: 1 },
+      balance: { 'wallet.balance': -1 },
     };
-    const sort = SORT_MAP[req.query.sort] || SORT_MAP.newest;
+    const sortKey = req.query.sort;
+    const sort =
+      typeof sortKey === 'string' && Object.prototype.hasOwnProperty.call(SORT_MAP, sortKey)
+        ? SORT_MAP[sortKey]
+        : SORT_MAP.newest;
 
     const [users, total] = await Promise.all([
       User.find(filter)
@@ -323,18 +333,18 @@ const getUserProducts = async (req, res, next) => {
 const blockUser = async (req, res, next) => {
   try {
     const { reason } = req.body;
-    if (!reason?.trim()) {
+    if (typeof reason !== 'string' || !reason.trim()) {
       return next(ApiError.badRequest('A reason for blocking is required.'));
     }
 
     const user = await User.findById(req.params.id);
-    if (!user)             return next(ApiError.notFound('User'));
+    if (!user) return next(ApiError.notFound('User'));
     if (user.role === 'admin') return next(ApiError.forbidden('Admin accounts cannot be blocked.'));
-    if (user.isBlocked)    return next(ApiError.conflict('User is already blocked.'));
+    if (user.isBlocked) return next(ApiError.conflict('User is already blocked.'));
 
-    user.isBlocked     = true;
+    user.isBlocked = true;
     user.blockedReason = reason.trim();
-    user.blockedAt     = new Date();
+    user.blockedAt = new Date();
     await user.save();
 
     return res.status(200).json({
@@ -362,12 +372,12 @@ const blockUser = async (req, res, next) => {
 const unblockUser = async (req, res, next) => {
   try {
     const user = await User.findById(req.params.id);
-    if (!user)          return next(ApiError.notFound('User'));
+    if (!user) return next(ApiError.notFound('User'));
     if (!user.isBlocked) return next(ApiError.conflict('User is not blocked.'));
 
-    user.isBlocked     = false;
+    user.isBlocked = false;
     user.blockedReason = '';
-    user.blockedAt     = undefined;
+    user.blockedAt = undefined;
     await user.save();
 
     return res.status(200).json({
@@ -393,7 +403,7 @@ const changeUserRole = async (req, res, next) => {
     }
 
     const user = await User.findById(req.params.id);
-    if (!user)             return next(ApiError.notFound('User'));
+    if (!user) return next(ApiError.notFound('User'));
     if (user.role === 'admin') return next(ApiError.forbidden('Admin role cannot be changed via API.'));
 
     user.role = role;
@@ -428,9 +438,9 @@ const changeUserRole = async (req, res, next) => {
  */
 const getOrders = async (req, res, next) => {
   try {
-    const page  = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const limit = Math.min(100, parseInt(req.query.limit, 10) || 20);
-    const skip  = (page - 1) * limit;
+    const skip = (page - 1) * limit;
 
     const filter = {};
     if (req.query.status) {
@@ -483,14 +493,14 @@ const getOrders = async (req, res, next) => {
 const holdOrder = async (req, res, next) => {
   try {
     const { reason } = req.body;
-    if (!reason?.trim()) {
+    if (typeof reason !== 'string' || !reason.trim()) {
       return next(ApiError.badRequest('A reason for placing the order on hold is required.'));
     }
 
     const order = await Order.findById(req.params.id);
     if (!order) return next(ApiError.notFound('Order'));
 
-    if (['RELEASED', 'REFUNDED'].includes(order.escrowStatus)) {
+    if (['RELEASED', 'REFUNDED', 'RETURNED'].includes(order.escrowStatus)) {
       return next(ApiError.badRequest(`Cannot hold a ${order.escrowStatus} order — it is already finalised.`));
     }
 
@@ -535,7 +545,8 @@ const releaseOrder = async (req, res, next) => {
     }
 
     const { note } = req.body;
-    order.transitionEscrow('RELEASED', req.user, note || 'Admin manually released funds.');
+    const cleanNote = typeof note === 'string' ? note.trim() : '';
+    order.transitionEscrow('RELEASED', req.user, cleanNote || 'Admin manually released funds.');
 
     const { sellerReceives, platformFee } = await releaseFunds(session, {
       buyerId: order.buyer,
@@ -545,10 +556,30 @@ const releaseOrder = async (req, res, next) => {
       initiatedBy: req.user._id,
     });
 
+    await User.findByIdAndUpdate(
+      order.seller,
+      { $inc: { 'sellerProfile.totalSales': 1 } },
+      { session }
+    );
+
     order.sellerReceives = sellerReceives;
-    order.platformFee    = platformFee;
-    order.disputeNote    = note || '';
+    order.platformFee = platformFee;
+    order.disputeNote = cleanNote;
     await order.save({ session });
+
+    await Dispute.updateMany(
+      { order: order._id, status: 'Pending' },
+      {
+        $set: {
+          status: 'Seller_Won',
+          adminNotes: cleanNote || 'Resolved by admin order release.',
+          resolvedBy: req.user._id,
+          resolvedAt: new Date(),
+        },
+      },
+      { session }
+    );
+
     await session.commitTransaction();
 
     const populated = await Order.findById(order._id)
@@ -587,7 +618,8 @@ const refundOrder = async (req, res, next) => {
     }
 
     const { note } = req.body;
-    order.transitionEscrow('REFUNDED', req.user, note || 'Admin issued refund.');
+    const cleanNote = typeof note === 'string' ? note.trim() : '';
+    order.transitionEscrow('REFUNDED', req.user, cleanNote || 'Admin issued refund.');
 
     await refundFunds(session, {
       buyerId: order.buyer,
@@ -605,8 +637,22 @@ const refundOrder = async (req, res, next) => {
       );
     }
 
-    order.disputeNote = note || '';
+    order.disputeNote = cleanNote;
     await order.save({ session });
+
+    await Dispute.updateMany(
+      { order: order._id, status: 'Pending' },
+      {
+        $set: {
+          status: 'Buyer_Won',
+          adminNotes: cleanNote || 'Resolved by admin order refund.',
+          resolvedBy: req.user._id,
+          resolvedAt: new Date(),
+        },
+      },
+      { session }
+    );
+
     await session.commitTransaction();
 
     const populated = await Order.findById(order._id)
@@ -638,7 +684,7 @@ const refundOrder = async (req, res, next) => {
 const banProduct = async (req, res, next) => {
   try {
     const { reason } = req.body;
-    if (!reason?.trim()) {
+    if (typeof reason !== 'string' || !reason.trim()) {
       return next(ApiError.badRequest('A reason for banning this product is required.'));
     }
 
@@ -647,9 +693,9 @@ const banProduct = async (req, res, next) => {
 
     if (product.isBanned) return next(ApiError.conflict('Product is already banned.'));
 
-    product.isBanned     = true;
+    product.isBanned = true;
     product.bannedReason = reason.trim();
-    product.isActive     = false;
+    product.isActive = false;
     await product.save();
 
     return res.status(200).json({
@@ -668,12 +714,12 @@ const banProduct = async (req, res, next) => {
 const unbanProduct = async (req, res, next) => {
   try {
     const product = await Product.findById(req.params.id);
-    if (!product)       return next(ApiError.notFound('Product'));
+    if (!product) return next(ApiError.notFound('Product'));
     if (!product.isBanned) return next(ApiError.conflict('Product is not banned.'));
 
-    product.isBanned     = false;
+    product.isBanned = false;
     product.bannedReason = '';
-    product.isActive     = product.stock > 0; // only reactivate if stock exists
+    product.isActive = product.stock > 0; // only reactivate if stock exists
     await product.save();
 
     return res.status(200).json({
@@ -697,12 +743,14 @@ const unbanProduct = async (req, res, next) => {
 const hideReview = async (req, res, next) => {
   try {
     const { reason } = req.body;
-    if (!reason?.trim()) return next(ApiError.badRequest('A reason is required.'));
+    if (typeof reason !== 'string' || !reason.trim()) {
+      return next(ApiError.badRequest('A reason is required.'));
+    }
 
     const review = await Review.findById(req.params.id);
     if (!review) return next(ApiError.notFound('Review'));
 
-    review.isVisible    = false;
+    review.isVisible = false;
     review.hiddenReason = reason.trim();
     await review.save(); // post-save hook will recalculate product rating
 
@@ -724,7 +772,9 @@ const hideReview = async (req, res, next) => {
 const simulateStatus = async (req, res, next) => {
   try {
     const { status } = req.body || {};
-    if (!status) return next(ApiError.badRequest('status is required in the request body.'));
+    if (typeof status !== 'string' || !status.trim()) {
+      return next(ApiError.badRequest('status is required in the request body.'));
+    }
 
     const order = await Order.findById(req.params.id);
     if (!order) return next(ApiError.notFound('Order'));
@@ -739,12 +789,16 @@ const simulateStatus = async (req, res, next) => {
 
     const PATHAO_STATUS_LABELS = {
       Pickup_Requested: 'Pickup Requested',
-      On_The_Way:       'In Transit',
-      Delivered:        'Delivered',
+      On_The_Way: 'In Transit',
+      Delivered: 'Delivered',
       Partial_Delivery: 'Partial Delivery',
       Return_In_Transit: 'Returning',
-      Returned:         'Returned to Seller',
+      Returned: 'Returned to Seller',
     };
+
+    if (!Object.prototype.hasOwnProperty.call(PATHAO_STATUS_LABELS, status)) {
+      return next(ApiError.badRequest(`Unsupported courier status: ${status}`));
+    }
 
     const adminActor = { _id: req.user._id, role: 'admin' };
 
@@ -779,7 +833,7 @@ const simulateStatus = async (req, res, next) => {
     await order.save();
 
     if (transitionedToDelivered) {
-      OrderService.notifyOrderDelivered(order._id, req.get('origin'));
+      OrderService.notifyOrderDelivered(order._id);
     }
 
     const populated = await Order.findById(order._id)
@@ -823,9 +877,14 @@ const getSettings = async (req, res, next) => {
 const updateSettings = async (req, res, next) => {
   try {
     const { platformFeePercent } = req.body;
-    
+
     if (platformFeePercent !== undefined) {
-      if (typeof platformFeePercent !== 'number' || platformFeePercent < 0 || platformFeePercent > 100) {
+      if (
+        typeof platformFeePercent !== 'number' ||
+        !Number.isFinite(platformFeePercent) ||
+        platformFeePercent < 0 ||
+        platformFeePercent > 100
+      ) {
         return next(ApiError.badRequest('platformFeePercent must be a number between 0 and 100.'));
       }
     }
@@ -834,7 +893,7 @@ const updateSettings = async (req, res, next) => {
     if (!setting) {
       setting = new SystemSetting();
     }
-    
+
     if (platformFeePercent !== undefined) {
       setting.platformFeePercent = platformFeePercent;
     }

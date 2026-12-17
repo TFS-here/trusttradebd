@@ -29,6 +29,9 @@ const { startEscrowCronJob } = require('./controllers/courierEscrow.controller')
 
 const app = express();
 
+// Trust first reverse proxy hop (Render / Vercel) for accurate rate limiting IPs
+app.set('trust proxy', 1);
+
 // ── Connect to Database & Start Cron Jobs (skipped in test env) ──
 if (env.NODE_ENV !== 'test') {
   connectDB();
@@ -39,17 +42,25 @@ if (env.NODE_ENV !== 'test') {
 app.use(helmet());
 
 // ── CORS ──────────────────────────────────────────────────────────
-const rawOrigins = (env.CLIENT_URL || '*').split(',').map((url) => url.trim());
+const rawOrigins = (env.CLIENT_URL || 'http://localhost:3000')
+  .split(',')
+  .map((url) => url.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+const allowsWildcard = rawOrigins.includes('*');
+
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests with no origin (like mobile apps, curl, Postman)
+      // Allow requests with no origin (like mobile apps, curl, server-to-server)
       if (!origin) return callback(null, true);
-      // Allow wildcard or matching origins
-      if (rawOrigins.includes('*') || rawOrigins.includes(origin)) {
+      const normalized = origin.replace(/\/+$/, '');
+      if (rawOrigins.includes(normalized)) {
         return callback(null, true);
       }
-      return callback(null, true);
+      if (allowsWildcard && env.NODE_ENV !== 'production') {
+        return callback(null, true);
+      }
+      return callback(ApiError.forbidden('Origin not allowed by CORS.'));
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -80,6 +91,7 @@ const authLimiter = rateLimit({
 
 app.use('/api', limiter);
 app.use('/api/auth', authLimiter);
+app.use('/api/admin/login', authLimiter);
 
 // ── Body parsing ──────────────────────────────────────────────────
 app.use(express.json({ limit: '10kb' }));
@@ -100,7 +112,6 @@ app.get('/', (req, res) => {
     message: '🚀 TrustTrade BD API Server is running!',
     health: '/api/health',
     timestamp: new Date().toISOString(),
-    env: env.NODE_ENV,
   });
 });
 
@@ -110,7 +121,6 @@ app.get('/api/health', (req, res) => {
     status: 'success',
     message: 'TrustTrade BD API is healthy.',
     timestamp: new Date().toISOString(),
-    env: env.NODE_ENV,
   });
 });
 

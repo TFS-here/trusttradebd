@@ -47,10 +47,15 @@ const env = {
   // Admin Seeder
   ADMIN_SEED: {
     EMAIL: process.env.ADMIN_SEED_EMAIL || 'admin@trusttrade.bd',
-    PASSWORD: process.env.ADMIN_SEED_PASSWORD || 'Admin@Secure123!',
+    PASSWORD: process.env.ADMIN_SEED_PASSWORD || '',
     NAME: process.env.ADMIN_SEED_NAME || 'Super Admin',
   },
 };
+
+const INSECURE_JWT_PLACEHOLDERS = new Set([
+  'dev_secret_key_change_in_production_min_32_chars',
+  'replace_with_long_random_string_minimum_32_chars',
+]);
 
 // Validate critical variables in production
 if (env.NODE_ENV === 'production') {
@@ -58,6 +63,12 @@ if (env.NODE_ENV === 'production') {
   const missing = critical.filter((k) => !process.env[k]);
   if (missing.length > 0) {
     console.error(`🚨 Fatal: Missing required production environment variables: ${missing.join(', ')}`);
+    process.exit(1);
+  }
+
+  const secret = String(process.env.JWT_SECRET || '').trim();
+  if (secret.length < 32 || INSECURE_JWT_PLACEHOLDERS.has(secret)) {
+    console.error('🚨 Fatal: JWT_SECRET must be a strong unique secret of at least 32 characters in production.');
     process.exit(1);
   }
 }

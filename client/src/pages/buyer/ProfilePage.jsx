@@ -118,10 +118,16 @@ const ProfilePage = () => {
     setPwLoad(true);
     setPwErr('');
     try {
-      await api.put('/auth/change-password', {
+      const { data } = await api.put('/auth/change-password', {
         currentPassword: pwForm.currentPassword,
         newPassword: pwForm.newPassword,
       });
+      if (data?.token) {
+        localStorage.setItem('tt_token', data.token);
+      }
+      if (data?.data?.user) {
+        updateUser(data.data.user);
+      }
       setPwForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
       toast.success('Password updated');
     } catch (err) {

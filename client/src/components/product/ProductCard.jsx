@@ -2,6 +2,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ShoppingCart, Star } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useFeedback } from '../../context/FeedbackContext';
+import { getSafeImageSrc } from '../../utils/safeUrl';
 import StockBadge from './StockBadge';
 import Button from '../ui/Button';
 
@@ -9,7 +10,7 @@ const ProductCard = ({ product, onAddToCart, showSeller = true, isLcpPriority = 
   const { _id, title, price, images, rating, reviewCount, stock, isActive, seller } = product;
   const isOutOfStock = stock === 0 || !isActive;
   const isLowStock = !isOutOfStock && stock > 0 && stock <= 5;
-  const primaryImage = images?.[0] || '/placeholder-product.jpg';
+  const primaryImage = getSafeImageSrc(images?.[0]);
 
   const navigate = useNavigate();
   const { user } = useAuth();
