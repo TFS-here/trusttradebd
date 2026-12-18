@@ -349,14 +349,12 @@ const login = async (req, res, next) => {
  */
 const getMe = async (req, res, next) => {
   try {
-    // req.user is hydrated by protect middleware
-    // Re-fetch to get the freshest wallet balance
-    const user = await User.findById(req.user._id);
-    if (!user) return next(ApiError.notFound('User'));
+    // req.user is already hydrated from MongoDB by protect middleware
+    if (!req.user) return next(ApiError.notFound('User'));
 
     return res.status(200).json({
       status: 'success',
-      data: { user: sanitizeUser(user) },
+      data: { user: sanitizeUser(req.user) },
     });
   } catch (err) {
     next(err);

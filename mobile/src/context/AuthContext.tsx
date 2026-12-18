@@ -1,6 +1,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { authApi, setUnauthorizedListener, type RegisterPayload } from '../api';
-import { clearStoredToken, getStoredToken, setStoredToken } from '../utils/tokenStorage';
+import { authApi, setUnauthorizedListener, type ApiAxiosError, type RegisterPayload } from '../api';
+import {
+  clearCachedUser,
+  clearStoredToken,
+  getCachedUser,
+  getStoredToken,
+  setCachedUser,
+  setStoredToken,
+} from '../utils/tokenStorage';
 import type { User } from '../types/models';
 
 const ADMIN_MOBILE_ERROR =
@@ -36,19 +43,41 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let active = true;
 
     (async () => {
+      let hasHydratedUser = false;
       try {
-        const token = await getStoredToken();
-        if (!token) return;
+        const [token, cachedUser] = await Promise.all([getStoredToken(), getCachedUser()]);
+        if (!token) {
+          await clearCachedUser();
+          return;
+        }
+
+        if (cachedUser && cachedUser.role !== 'admin' && active) {
+          setUser(cachedUser);
+          hasHydratedUser = true;
+          setLoading(false);
+        }
 
         const { data } = await authApi.getMe();
+        const latestToken = await getStoredToken();
+        if (!latestToken || !active) return;
+
         const me = data.data.user;
         if (me.role === 'admin') {
           await clearStoredToken();
+          if (active) setUser(null);
           return;
         }
+        await setCachedUser(me);
         if (active) setUser(me);
-      } catch {
-        await clearStoredToken();
+      } catch (err) {
+        const status = (err as ApiAxiosError | undefined)?.response?.status;
+        if (status === 401 || status === 403) {
+          await clearStoredToken();
+          if (active) setUser(null);
+        } else if (!hasHydratedUser && active) {
+          // Keep stored token intact on transient network/cold-start errors.
+          setUser(null);
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -65,6 +94,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       throw new Error(ADMIN_MOBILE_ERROR);
     }
     await setStoredToken(token);
+    await setCachedUser(nextUser);
     setUser(nextUser);
     return nextUser;
   }, []);
@@ -107,17 +137,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const updateUser = useCallback((patch: Partial<User>) => {
-    setUser((prev) => (prev ? { ...prev, ...patch } : prev));
+    setUser((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev, ...patch };
+      void setCachedUser(next);
+      return next;
+    });
   }, []);
 
   const refreshUser = useCallback(async (): Promise<User> => {
     const { data } = await authApi.getMe();
     const me = data.data.user;
+    const latestToken = await getStoredToken();
+    if (!latestToken) {
+      throw new Error('Session signed out.');
+    }
     if (me.role === 'admin') {
       await clearStoredToken();
       setUser(null);
       throw new Error(ADMIN_MOBILE_ERROR);
     }
+    await setCachedUser(me);
     setUser(me);
     return me;
   }, []);

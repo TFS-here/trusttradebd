@@ -51,7 +51,7 @@ apiClient.interceptors.response.use(
       (error.code === 'ECONNABORTED'
         ? 'Request timed out. Check your network and try again.'
         : error.message === 'Network Error'
-          ? `Cannot reach server at ${API_BASE_URL}. Ensure the API is running and accessible.`
+          ? 'Unable to reach TrustTrade BD right now. Check your internet connection and try again.'
           : error.message) ||
       'An unexpected error occurred. Please try again.';
 

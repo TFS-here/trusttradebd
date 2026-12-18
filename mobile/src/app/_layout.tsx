@@ -35,10 +35,10 @@ function RootNavigator({ fontsReady }: { fontsReady: boolean }) {
   const router = useRouter();
 
   useEffect(() => {
-    if (fontsReady && !loading) {
+    if (fontsReady) {
       SplashScreen.hideAsync().catch(() => {});
     }
-  }, [fontsReady, loading]);
+  }, [fontsReady]);
 
   useEffect(() => {
     if (!fontsReady || loading) return;

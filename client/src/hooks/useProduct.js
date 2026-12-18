@@ -7,22 +7,67 @@ import { productApi } from '../api/productApi';
  * @param {Object} initialParams  Initial query params
  * @returns { products, pagination, loading, error, setParams, refetch }
  */
+const CATALOG_CACHE_KEY = 'tt_catalog_cache_v1';
+const CATALOG_CACHE_TTL_MS = 5 * 60 * 1000;
+
+const isDefaultCatalogParams = (p) =>
+  (p.page ?? 1) === 1 &&
+  (p.limit ?? 20) === 20 &&
+  (!p.sort || p.sort === 'newest') &&
+  !p.category &&
+  !p.search &&
+  !p.inStock &&
+  !p.minPrice &&
+  !p.maxPrice;
+
+const readCatalogCache = () => {
+  try {
+    const raw = sessionStorage.getItem(CATALOG_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || Date.now() - parsed.savedAt > CATALOG_CACHE_TTL_MS) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+};
+
 export const useProducts = (initialParams = {}) => {
   const [params, setParams] = useState({ page: 1, limit: 20, ...initialParams });
-  const [products, setProducts] = useState([]);
-  const [pagination, setPagination] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const initialDefault = isDefaultCatalogParams({ page: 1, limit: 20, ...initialParams });
+  const initialCached = initialDefault ? readCatalogCache() : null;
+  const [products, setProducts] = useState(initialCached?.products || []);
+  const [pagination, setPagination] = useState(initialCached?.pagination || null);
+  const [loading, setLoading] = useState(!initialCached);
   const [error, setError] = useState(null);
 
   const fetch = useCallback(async () => {
-    setLoading(true);
+    const useCache = isDefaultCatalogParams(params);
+    const cached = useCache ? readCatalogCache() : null;
+    if (!cached) setLoading(true);
     setError(null);
     try {
       const { data } = await productApi.getAll(params);
       setProducts(data.data.products);
       setPagination(data.data.pagination);
+      if (useCache) {
+        try {
+          sessionStorage.setItem(
+            CATALOG_CACHE_KEY,
+            JSON.stringify({
+              products: data.data.products,
+              pagination: data.data.pagination,
+              savedAt: Date.now(),
+            })
+          );
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to load products.');
+      if (!cached) {
+        setError(err.response?.data?.message || 'Failed to load products.');
+      }
     } finally {
       setLoading(false);
     }

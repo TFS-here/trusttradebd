@@ -6,7 +6,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { FONTS, RADII } from '../../theme/tokens';
 import type { Product } from '../../types/models';
 import { formatBDT } from '../../utils/format';
-import { getSafeImageUrl } from '../../utils/safeUrl';
+import { getOptimizedImageUrl } from '../../utils/safeUrl';
 import { StockBadge } from './StockBadge';
 
 interface ProductCardProps {
@@ -25,7 +25,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   const { palette } = useTheme();
   const isOutOfStock = product.stock <= 0 || product.isActive === false;
   const isLowStock = !isOutOfStock && product.stock > 0 && product.stock <= 5;
-  const primaryImage = getSafeImageUrl(product.images?.[0]);
+  const primaryImage = getOptimizedImageUrl(product.images?.[0], 500);
 
   const sellerLabel =
     typeof product.seller === 'object' && product.seller !== null
@@ -59,6 +59,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             source={{ uri: primaryImage }}
             style={styles.image}
             contentFit="cover"
+            cachePolicy="memory-disk"
             transition={150}
           />
         ) : (

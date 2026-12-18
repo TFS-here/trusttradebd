@@ -127,7 +127,8 @@ const productSchema = new mongoose.Schema(
 // ── Indexes ───────────────────────────────────────────────────────
 productSchema.index({ seller: 1 });
 productSchema.index({ category: 1 });
-productSchema.index({ isActive: 1, isBanned: 1 });
+productSchema.index({ isActive: 1, isBanned: 1, createdAt: -1 });
+productSchema.index({ isActive: 1, isBanned: 1, category: 1, createdAt: -1 });
 productSchema.index({ title: 'text', description: 'text', tags: 'text' }); // Full-text search
 productSchema.index({ createdAt: -1 });
 productSchema.index({ price: 1 });

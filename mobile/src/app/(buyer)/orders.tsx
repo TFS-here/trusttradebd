@@ -23,7 +23,13 @@ import { useTheme } from '@/context/ThemeContext';
 import { FONTS, RADII } from '@/theme/tokens';
 import type { Order } from '@/types/models';
 import { formatBDT, formatShortDate, getEscrowBadgeMeta } from '@/utils/format';
-import { getSafeImageUrl } from '@/utils/safeUrl';
+import { getOptimizedImageUrl } from '@/utils/safeUrl';
+import { readSwrCache, writeSwrCache } from '@/utils/cacheStorage';
+
+interface CachedOrdersPayload {
+  orders: Order[];
+  totalPages: number;
+}
 
 const STATUS_TABS = [
   { value: '', label: 'All' },
@@ -78,8 +84,23 @@ export default function BuyerOrdersScreen() {
   useEffect(() => {
     if (!user) return;
     let active = true;
+    const isDefaultAll = statusFilter === '';
+    const cacheKey = `tt_cache_orders_${user._id}`;
 
     (async () => {
+      let hydratedFromCache = false;
+      if (isDefaultAll) {
+        const cached = await readSwrCache<CachedOrdersPayload>(cacheKey);
+        if (active && cached && Array.isArray(cached.orders)) {
+          hydratedFromCache = true;
+          setOrders(cached.orders);
+          setPage(1);
+          setTotalPages(cached.totalPages || 1);
+          setErrorMsg('');
+          setLoading(false);
+        }
+      }
+
       try {
         const { data } = await orderApi.getAll({
           page: 1,
@@ -87,14 +108,24 @@ export default function BuyerOrdersScreen() {
           status: statusFilter || undefined,
         });
         if (!active) return;
-        setOrders(data.data.orders || []);
+        const nextOrders = data.data.orders || [];
+        const nextPages = data.data.pagination?.pages || 1;
+        setOrders(nextOrders);
         setPage(1);
-        setTotalPages(data.data.pagination?.pages || 1);
+        setTotalPages(nextPages);
         setErrorMsg('');
+        if (isDefaultAll) {
+          void writeSwrCache<CachedOrdersPayload>(cacheKey, {
+            orders: nextOrders,
+            totalPages: nextPages,
+          });
+        }
       } catch (err) {
         if (!active) return;
-        const apiErr = err as ApiAxiosError;
-        setErrorMsg(apiErr.friendlyMessage || 'Could not load orders.');
+        if (!hydratedFromCache) {
+          const apiErr = err as ApiAxiosError;
+          setErrorMsg(apiErr.friendlyMessage || 'Could not load orders.');
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -177,7 +208,7 @@ export default function BuyerOrdersScreen() {
           const badge = getEscrowBadgeMeta(item.escrowStatus, palette);
           const unreadCount = unreadByOrder[item._id] || 0;
           const firstItem = item.items[0];
-          const thumbUrl = getSafeImageUrl(firstItem?.image);
+          const thumbUrl = getOptimizedImageUrl(firstItem?.image, 240);
           const sellerName =
             typeof item.seller === 'object'
               ? item.seller.sellerProfile?.shopName || item.seller.name

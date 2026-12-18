@@ -147,11 +147,12 @@ describe('High Severity Security Regression Suite (Phase 2)', () => {
     const decoded = jwt.decode(adminLoginRes.body.token);
     expect(decoded.exp - decoded.iat).toBe(4 * 3600);
 
-    // Verify cookie auth works when Authorization header is omitted
+    // Verify cookie auth works when Authorization header is omitted and /me skips 20-req login cap
     const meViaCookie = await request(app)
       .get('/api/auth/me')
       .set('Cookie', `jwt=${encodeURIComponent(adminLoginRes.body.token)}`);
     expect(meViaCookie.status).toBe(200);
+    expect(meViaCookie.headers['x-ratelimit-limit']).toBeUndefined();
     expect(meViaCookie.body.data.user.role).toBe('admin');
   });
 

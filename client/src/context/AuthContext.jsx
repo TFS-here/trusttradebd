@@ -6,6 +6,27 @@ export { api };
 
 // ── Context ───────────────────────────────────────────────────────
 const AuthContext = createContext(null);
+const USER_CACHE_KEY = 'tt_user_cache';
+
+const readCachedUser = () => {
+  try {
+    const raw = sessionStorage.getItem(USER_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed._id === 'string' ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
+const writeCachedUser = (user) => {
+  try {
+    if (user) sessionStorage.setItem(USER_CACHE_KEY, JSON.stringify(user));
+    else sessionStorage.removeItem(USER_CACHE_KEY);
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+};
 
 /**
  * AuthProvider
@@ -32,23 +53,47 @@ export const AuthProvider = ({ children }) => {
   useEffect(() => {
     const token = localStorage.getItem('tt_token');
     if (!token) {
+      writeCachedUser(null);
       setLoading(false);
       return;
     }
 
-    api.get('/auth/me')
-      .then(({ data }) => setUser(data.data.user))
-      .catch(() => {
-        // Token invalid or expired — clear it silently
-        localStorage.removeItem('tt_token');
+    let active = true;
+    const cached = readCachedUser();
+    if (cached) {
+      setUser(cached);
+      setLoading(false);
+    }
+
+    api
+      .get('/auth/me')
+      .then(({ data }) => {
+        if (!active || !localStorage.getItem('tt_token')) return;
+        setUser(data.data.user);
+        writeCachedUser(data.data.user);
       })
-      .finally(() => setLoading(false));
+      .catch((err) => {
+        const status = err?.response?.status;
+        if (status === 401 || status === 403) {
+          localStorage.removeItem('tt_token');
+          writeCachedUser(null);
+          if (active) setUser(null);
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   // ── Login ─────────────────────────────────────────────────────
   const login = useCallback(async (email, password) => {
     const { data } = await api.post('/auth/login', { email, password });
     localStorage.setItem('tt_token', data.token);
+    writeCachedUser(data.data.user);
     setUser(data.data.user);
     return data.data.user; // caller can redirect based on role
   }, []);
@@ -67,6 +112,7 @@ export const AuthProvider = ({ children }) => {
   const verifyEmail = useCallback(async (email, otp) => {
     const { data } = await api.post('/auth/verify-email', { email, otp });
     localStorage.setItem('tt_token', data.token);
+    writeCachedUser(data.data.user);
     setUser(data.data.user);
     return data.data.user;
   }, []);
@@ -85,18 +131,25 @@ export const AuthProvider = ({ children }) => {
       // Even if server call fails, clear local state
     } finally {
       localStorage.removeItem('tt_token');
+      writeCachedUser(null);
       setUser(null);
     }
   }, []);
 
   // ── Patch local user (after profile update, wallet deposit, etc.) ─
   const updateUser = useCallback((patch) => {
-    setUser((prev) => (prev ? { ...prev, ...patch } : prev));
+    setUser((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev, ...patch };
+      writeCachedUser(next);
+      return next;
+    });
   }, []);
 
   // ── Refresh from server (after wallet changes etc.) ───────────
   const refreshUser = useCallback(async () => {
     const { data } = await api.get('/auth/me');
+    writeCachedUser(data.data.user);
     setUser(data.data.user);
     return data.data.user;
   }, []);

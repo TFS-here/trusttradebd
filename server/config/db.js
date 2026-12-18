@@ -1,30 +1,63 @@
 const mongoose = require('mongoose');
 const env = require('./env');
 
+const MONGOOSE_OPTIONS = {
+  serverSelectionTimeoutMS: 5000,
+  socketTimeoutMS: 45000,
+  maxPoolSize: 10,
+};
+
+let listenersAttached = false;
+
+const attachConnectionListeners = () => {
+  if (listenersAttached) return;
+  listenersAttached = true;
+
+  mongoose.connection.on('disconnected', () => {
+    console.warn('⚠️  MongoDB disconnected. Reconnecting…');
+    global.__mongooseConnPromise = null;
+  });
+
+  mongoose.connection.on('error', (err) => {
+    console.error('❌  MongoDB connection error:', err.message);
+    global.__mongooseConnPromise = null;
+  });
+};
+
+/**
+ * Reuses a cached Mongoose connection promise across warm serverless invocations.
+ */
+const ensureDBConnected = async () => {
+  if (mongoose.connection.readyState === 1) {
+    return mongoose.connection;
+  }
+
+  if (!global.__mongooseConnPromise) {
+    global.__mongooseConnPromise = mongoose
+      .connect(env.MONGO_URI, MONGOOSE_OPTIONS)
+      .then((conn) => {
+        attachConnectionListeners();
+        return conn;
+      })
+      .catch((err) => {
+        global.__mongooseConnPromise = null;
+        throw err;
+      });
+  }
+
+  return global.__mongooseConnPromise;
+};
+
 const connectDB = async () => {
-  const MAX_RETRIES = 5;
-  const RETRY_DELAY_MS = 3000;
+  const MAX_RETRIES = process.env.VERCEL ? 2 : 5;
+  const RETRY_DELAY_MS = process.env.VERCEL ? 1000 : 3000;
   let attempts = 0;
 
   const connect = async () => {
     try {
       attempts += 1;
-      const conn = await mongoose.connect(env.MONGO_URI, {
-        // Mongoose 8+ handles these internally, but explicit for clarity
-        serverSelectionTimeoutMS: 5000,
-        socketTimeoutMS: 45000,
-      });
-
+      const conn = await ensureDBConnected();
       console.log(`✅  MongoDB connected: ${conn.connection.host} (attempt ${attempts})`);
-
-      // ── Connection event listeners ──────────────────────────────
-      mongoose.connection.on('disconnected', () => {
-        console.warn('⚠️  MongoDB disconnected. Reconnecting…');
-      });
-
-      mongoose.connection.on('error', (err) => {
-        console.error('❌  MongoDB connection error:', err.message);
-      });
     } catch (err) {
       console.error(`❌  MongoDB connection failed (attempt ${attempts}/${MAX_RETRIES}): ${err.message}`);
 
@@ -34,8 +67,10 @@ const connectDB = async () => {
         return connect();
       }
 
-      console.error('💀  Max retries reached. Exiting process.');
-      process.exit(1);
+      if (!process.env.VERCEL) {
+        console.error('💀  Max retries reached. Exiting process.');
+        process.exit(1);
+      }
     }
   };
 
@@ -43,3 +78,4 @@ const connectDB = async () => {
 };
 
 module.exports = connectDB;
+module.exports.ensureDBConnected = ensureDBConnected;

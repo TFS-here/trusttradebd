@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Link, useRouter } from 'expo-router';
 import { ArrowLeft, Eye, EyeOff, Lock, Moon, Sun } from 'lucide-react-native';
-import { API_BASE_URL, type ApiAxiosError } from '@/api/apiClient';
+import { type ApiAxiosError } from '@/api/apiClient';
 import { LogoIcon } from '@/components/brand/LogoIcon';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -194,19 +194,6 @@ export default function LoginScreen() {
           </Link>
         </View>
       </View>
-
-      {/* Connection info in dev mode */}
-      <View
-        style={[
-          styles.envNote,
-          { backgroundColor: palette.surfaceRaised, borderColor: palette.borderHairline },
-        ]}
-      >
-        <Text style={[styles.envLabel, { color: palette.inkTertiary }]}>API ENDPOINT</Text>
-        <Text style={[styles.envValue, { color: palette.inkSecondary }]} numberOfLines={1}>
-          {API_BASE_URL}
-        </Text>
-      </View>
     </ScreenContainer>
   );
 }
@@ -294,21 +281,5 @@ const styles = StyleSheet.create({
   footerLink: {
     fontFamily: FONTS.sansSemiBold,
     fontSize: 13,
-  },
-  envNote: {
-    marginTop: 16,
-    borderWidth: 1,
-    borderRadius: RADII.md,
-    padding: 12,
-    gap: 4,
-  },
-  envLabel: {
-    fontFamily: FONTS.monoMedium,
-    fontSize: 10,
-    letterSpacing: 0.8,
-  },
-  envValue: {
-    fontFamily: FONTS.mono,
-    fontSize: 12,
   },
 });

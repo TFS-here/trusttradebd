@@ -20,6 +20,14 @@ import { useTheme } from '@/context/ThemeContext';
 import { FONTS, RADII } from '@/theme/tokens';
 import type { Order } from '@/types/models';
 import { formatBDT, formatShortDate, getEscrowBadgeMeta } from '@/utils/format';
+import { readSwrCache, writeSwrCache } from '@/utils/cacheStorage';
+
+interface CachedSellerDashboard {
+  stats: SellerAnalyticsStats;
+  recentOrders: Order[];
+  availableBalance: number;
+  escrowBalance: number;
+}
 
 interface SellerAnalyticsStats {
   totalOrders: number;
@@ -77,8 +85,23 @@ export default function SellerDashboardScreen() {
 
   useEffect(() => {
     let active = true;
+    const cacheKey = user?._id ? `tt_cache_seller_dash_${user._id}` : null;
 
     (async () => {
+      let hydratedFromCache = false;
+      if (cacheKey) {
+        const cached = await readSwrCache<CachedSellerDashboard>(cacheKey);
+        if (active && cached) {
+          hydratedFromCache = true;
+          if (cached.stats) setStats(cached.stats);
+          setRecentOrders(cached.recentOrders || []);
+          setWalletAvailable(cached.availableBalance ?? 0);
+          setWalletEscrow(cached.escrowBalance ?? 0);
+          setErrorMsg('');
+          setLoading(false);
+        }
+      }
+
       try {
         const [analyticsRes, balRes] = await Promise.all([
           orderApi.getSellerAnalytics(),
@@ -91,15 +114,36 @@ export default function SellerDashboardScreen() {
           recentOrders?: Order[];
         };
 
+        const nextStats = raw.analytics || {
+          totalOrders: 0,
+          completedOrders: 0,
+          pendingOrders: 0,
+          totalRevenue: 0,
+        };
+        const nextOrders = raw.recentOrders || [];
+        const nextAvailable = balRes.data.data.wallet.availableBalance ?? 0;
+        const nextEscrow = balRes.data.data.wallet.escrowBalance ?? 0;
+
         if (raw.analytics) setStats(raw.analytics);
-        setRecentOrders(raw.recentOrders || []);
-        setWalletAvailable(balRes.data.data.wallet.availableBalance ?? 0);
-        setWalletEscrow(balRes.data.data.wallet.escrowBalance ?? 0);
+        setRecentOrders(nextOrders);
+        setWalletAvailable(nextAvailable);
+        setWalletEscrow(nextEscrow);
         setErrorMsg('');
+
+        if (cacheKey) {
+          void writeSwrCache<CachedSellerDashboard>(cacheKey, {
+            stats: nextStats,
+            recentOrders: nextOrders,
+            availableBalance: nextAvailable,
+            escrowBalance: nextEscrow,
+          });
+        }
       } catch (err) {
         if (!active) return;
-        const apiErr = err as ApiAxiosError;
-        setErrorMsg(apiErr.friendlyMessage || 'Could not load seller dashboard.');
+        if (!hydratedFromCache) {
+          const apiErr = err as ApiAxiosError;
+          setErrorMsg(apiErr.friendlyMessage || 'Could not load seller dashboard.');
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -108,7 +152,7 @@ export default function SellerDashboardScreen() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [user?._id]);
 
   const otherOrders = Math.max(
     0,

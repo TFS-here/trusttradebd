@@ -7,6 +7,7 @@ const mongoSanitize = require('express-mongo-sanitize');
 const rateLimit = require('express-rate-limit');
 
 const connectDB = require('./config/db');
+const { ensureDBConnected } = connectDB;
 const ApiError = require('./utils/apiError');
 const { errorHandler } = require('./middleware/error.middleware');
 
@@ -25,7 +26,6 @@ const disputeRoutes = require('./routes/dispute.routes');
 
 const chatRoutes = require('./routes/chat.routes');
 const courierEscrowRoutes = require('./routes/courierEscrow.routes');
-const { startEscrowCronJob } = require('./controllers/courierEscrow.controller');
 
 const app = express();
 
@@ -35,7 +35,10 @@ app.set('trust proxy', 1);
 // ── Connect to Database & Start Cron Jobs (skipped in test env) ──
 if (env.NODE_ENV !== 'test') {
   connectDB();
-  startEscrowCronJob();
+  if (!process.env.VERCEL) {
+    const { startEscrowCronJob } = require('./controllers/courierEscrow.controller');
+    startEscrowCronJob();
+  }
 }
 
 // ── Security headers ──────────────────────────────────────────────
@@ -83,6 +86,8 @@ const limiter = rateLimit({
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 20,
+  // Do not count JWT session hydration (/api/auth/me) toward the 20-request login brute-force cap
+  skip: (req) => req.method === 'GET' && req.path === '/me',
   message: {
     status: 'fail',
     message: 'Too many login attempts. Please try again in 15 minutes.',
@@ -122,6 +127,17 @@ app.get('/api/health', (req, res) => {
     message: 'TrustTrade BD API is healthy.',
     timestamp: new Date().toISOString(),
   });
+});
+
+// Ensure MongoDB connection is ready on cold starts before DB routes run
+app.use('/api', async (req, res, next) => {
+  if (env.NODE_ENV === 'test' || req.path === '/health') return next();
+  try {
+    await ensureDBConnected();
+    return next();
+  } catch (err) {
+    return next(err);
+  }
 });
 
 // ── Mount Routes ──────────────────────────────────────────────────

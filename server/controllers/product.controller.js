@@ -141,18 +141,45 @@ const getProducts = async (req, res, next) => {
 
     const { filter, hasTextSearch } = buildProductQuery(req.query);
 
-    // If text search, add relevance score sort
+    // If text search, add relevance score sort; omit full description on catalog cards
     const finalSort = hasTextSearch ? { score: { $meta: 'textScore' }, ...sort } : sort;
-    const projection = hasTextSearch ? { score: { $meta: 'textScore' } } : {};
+    const projection = hasTextSearch
+      ? {
+          title: 1,
+          price: 1,
+          images: 1,
+          category: 1,
+          tags: 1,
+          stock: 1,
+          isActive: 1,
+          hasSold: 1,
+          seller: 1,
+          rating: 1,
+          reviewCount: 1,
+          createdAt: 1,
+          score: { $meta: 'textScore' },
+        }
+      : { description: 0, bannedReason: 0 };
 
-    const [products, total] = await Promise.all([
+    const [rawProducts, total] = await Promise.all([
       Product.find(filter, projection)
         .sort(finalSort)
         .skip(skip)
         .limit(limit)
-        .populate('seller', 'name sellerProfile.shopName avatar'),
+        .populate('seller', 'name sellerProfile.shopName avatar')
+        .lean(),
       Product.countDocuments(filter),
     ]);
+
+    const products = rawProducts.map((p) => ({
+      ...p,
+      id: String(p._id),
+      isInStock: (p.stock ?? 0) > 0,
+    }));
+
+    if (!req.headers.authorization && !req.headers.cookie) {
+      res.set('Cache-Control', 'public, max-age=0, s-maxage=20, stale-while-revalidate=60');
+    }
 
     return res.status(200).json({
       status: 'success',

@@ -146,7 +146,7 @@ export default function CheckoutScreen() {
         initiated.data.data?.GatewayPageURL || initiated.data.GatewayPageURL;
 
       if (!gatewayUrl) {
-        throw new Error('Payment gateway URL was not returned by the server.');
+        throw new Error('Unable to start the payment session right now. Please try again.');
       }
 
       router.replace({

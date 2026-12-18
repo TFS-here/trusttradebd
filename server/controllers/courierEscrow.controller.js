@@ -6,7 +6,6 @@ const User = require('../models/User.model');
 const { releaseFunds } = require('../utils/escrow');
 const OrderService = require('../services/order.service');
 const ApiError = require('../utils/apiError');
-const cron = require('node-cron');
 
 const PLACEHOLDER_WEBHOOK_SECRETS = new Set([
   'your_pathao_webhook_secret',
@@ -281,7 +280,7 @@ exports.triggerAutoReleaseCron = async (req, res) => {
  * Runs every hour.
  * Releases funds for DELIVERED orders past their 24h window.
  */
-const startEscrowReleaseCron = () => {
+const startEscrowReleaseCron = (cron) => {
   cron.schedule('0 * * * *', async () => {
     try {
       await runEscrowAutoRelease();
@@ -298,7 +297,7 @@ const startEscrowReleaseCron = () => {
  * Alerts (logs) orders still in SHIPPED state after 14 days.
  * In production this could send an email to the admin.
  */
-const startStaleOrderCron = () => {
+const startStaleOrderCron = (cron) => {
   cron.schedule('0 0 * * *', async () => {
     console.log('🔍 [Cron] Checking for stale SHIPPED orders...');
     try {
@@ -329,8 +328,9 @@ const startStaleOrderCron = () => {
  * Start all cron jobs. Called from server.js on startup.
  */
 exports.startEscrowCronJob = () => {
-  startEscrowReleaseCron();
-  startStaleOrderCron();
+  const cron = require('node-cron');
+  startEscrowReleaseCron(cron);
+  startStaleOrderCron(cron);
   console.log('🕐 Escrow auto-release cron started (hourly).');
   console.log('🔍 Stale order alert cron started (daily midnight).');
 };

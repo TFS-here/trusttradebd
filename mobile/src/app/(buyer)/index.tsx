@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   FlatList,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -32,6 +33,15 @@ import { useFeedback } from '@/context/FeedbackContext';
 import { useTheme } from '@/context/ThemeContext';
 import { FONTS, RADII } from '@/theme/tokens';
 import type { Product } from '@/types/models';
+import { readSwrCache, writeSwrCache } from '@/utils/cacheStorage';
+
+const DEFAULT_CATALOG_CACHE_KEY = 'tt_cache_catalog_default';
+
+interface CachedCatalogPayload {
+  products: Product[];
+  totalPages: number;
+  totalCount: number;
+}
 
 const CATEGORIES = [
   { value: '', label: 'All categories' },
@@ -118,8 +128,24 @@ export default function BuyerBrowseScreen() {
 
   useEffect(() => {
     let active = true;
+    const isDefaultQuery =
+      !appliedSearch && !category && !inStockOnly && sort === 'newest';
 
     (async () => {
+      let hydratedFromCache = false;
+      if (isDefaultQuery) {
+        const cached = await readSwrCache<CachedCatalogPayload>(DEFAULT_CATALOG_CACHE_KEY);
+        if (active && cached && Array.isArray(cached.products) && cached.products.length > 0) {
+          hydratedFromCache = true;
+          setProducts(cached.products);
+          setPage(1);
+          setTotalPages(cached.totalPages || 1);
+          setTotalCount(cached.totalCount ?? cached.products.length);
+          setErrorMsg('');
+          setLoading(false);
+        }
+      }
+
       try {
         const { data } = await productApi.getAll({
           page: 1,
@@ -133,16 +159,28 @@ export default function BuyerBrowseScreen() {
         if (!active) return;
         const nextList = data.data.products || [];
         const pagination = data.data.pagination;
+        const nextPages = pagination?.pages || 1;
+        const nextTotal = pagination?.total ?? nextList.length;
 
         setProducts(nextList);
         setPage(1);
-        setTotalPages(pagination?.pages || 1);
-        setTotalCount(pagination?.total ?? nextList.length);
+        setTotalPages(nextPages);
+        setTotalCount(nextTotal);
         setErrorMsg('');
+
+        if (isDefaultQuery) {
+          void writeSwrCache<CachedCatalogPayload>(DEFAULT_CATALOG_CACHE_KEY, {
+            products: nextList,
+            totalPages: nextPages,
+            totalCount: nextTotal,
+          });
+        }
       } catch (err) {
         if (!active) return;
-        const apiErr = err as ApiAxiosError;
-        setErrorMsg(apiErr.friendlyMessage || 'Could not load products.');
+        if (!hydratedFromCache) {
+          const apiErr = err as ApiAxiosError;
+          setErrorMsg(apiErr.friendlyMessage || 'Could not load products.');
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -381,6 +419,10 @@ export default function BuyerBrowseScreen() {
         data={loading ? [] : products}
         keyExtractor={(item) => item._id}
         numColumns={2}
+        initialNumToRender={6}
+        maxToRenderPerBatch={6}
+        windowSize={5}
+        removeClippedSubviews={Platform.OS === 'android'}
         columnWrapperStyle={styles.gridRow}
         contentContainerStyle={styles.gridContent}
         ListHeaderComponent={renderHeader}

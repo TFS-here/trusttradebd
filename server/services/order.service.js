@@ -472,10 +472,18 @@ class OrderService {
       filter.escrowStatus = query.status.trim().toUpperCase();
     }
 
-    const [orders, total] = await Promise.all([
-      populateOrder(Order.find(filter)).sort({ createdAt: -1 }).skip(skip).limit(limit),
+    const [rawOrders, total] = await Promise.all([
+      populateOrder(
+        Order.find(filter).select('-escrowHistory -courierStatusHistory')
+      )
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
       Order.countDocuments(filter),
     ]);
+
+    const orders = rawOrders.map((o) => ({ ...o, id: String(o._id) }));
 
     return {
       orders,

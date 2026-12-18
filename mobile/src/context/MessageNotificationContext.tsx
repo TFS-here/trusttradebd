@@ -365,29 +365,32 @@ export const MessageNotificationProvider: React.FC<{ children: React.ReactNode }
           .filter((o) => ACTIVE_ORDER_STATES.has(o.escrowStatus))
           .slice(0, 3);
 
-        for (const order of targets) {
-          orderNamesRef.current[order._id] = getOrderCounterpartyName(order, user.role);
-          if (order._id === activeChatOrderRef.current || order._id === focusedOrderId) {
-            continue;
-          }
-          try {
+        const chatTasks = targets
+          .filter((order) => {
+            orderNamesRef.current[order._id] = getOrderCounterpartyName(order, user.role);
+            return order._id !== activeChatOrderRef.current && order._id !== focusedOrderId;
+          })
+          .map(async (order) => {
             const chatRes = await chatApi.getMessages(order._id);
             if (!active) return;
             const msgs = Array.isArray(chatRes.data.data) ? chatRes.data.data : [];
             syncOrderMessages(order._id, msgs, false);
-          } catch {
-            // Skip single failed order chat thread without aborting others.
-          }
-        }
+          });
+
+        await Promise.allSettled(chatTasks);
       } catch {
         // Ignore transient network failures in background poller.
       }
     };
 
-    void pollRecentActiveOrders();
+    // Defer initial background polling so startup catalog/dashboard requests finish first
+    const initTimer = setTimeout(() => {
+      if (active) void pollRecentActiveOrders();
+    }, 3500);
     const timer = setInterval(pollRecentActiveOrders, GLOBAL_POLL_INTERVAL_MS);
     return () => {
       active = false;
+      clearTimeout(initTimer);
       clearInterval(timer);
     };
   }, [appState, enabled, focusedOrderId, syncOrderMessages, user]);
