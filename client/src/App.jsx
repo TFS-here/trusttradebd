@@ -11,6 +11,7 @@ import {
   GuestRoute,
 } from './components/routes/RouteGuards';
 import Navbar from './components/layout/Navbar';
+import Footer from './components/layout/Footer';
 import AdminLayout from './components/layout/AdminLayout';
 import Button from './components/ui/Button';
 import { CourierStatusBadge, EscrowStatusBadge } from './components/ui/Badge';
@@ -66,12 +67,13 @@ const PageLoader = () => (
 
 // ── Main layout ───────────────────────────────────────────────────
 const MainLayout = ({ children }) => (
-  <>
+  <div className="min-h-screen flex flex-col">
     <Navbar />
-    <main className="min-h-[calc(100vh-3.5rem)]">
+    <main className="flex-1">
       <PageTransition>{children}</PageTransition>
     </main>
-  </>
+    <Footer />
+  </div>
 );
 
 // ── Buyer order list (Level 0 ledger list) ────────────────────────

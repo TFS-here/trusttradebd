@@ -5,7 +5,7 @@ export default {
   theme: {
     extend: {
       colors: {
-        canvas: { DEFAULT: '#0D110F', light: '#F2F4F1' },
+        canvas: { DEFAULT: '#0D110F', light: '#F6F7F5' },
         surface: {
           DEFAULT: '#141A17',
           raised: '#1B2320',
@@ -14,16 +14,16 @@ export default {
         border: {
           hairline: '#26302C',
           DEFAULT: '#324039',
-          'hairline-light': '#E2E6E1',
-          light: '#CBD2C8',
+          'hairline-light': '#E6E9E5',
+          light: '#D2D8D1',
         },
         ink: {
           primary: '#EDEFEC',
           secondary: '#9FAFA6',
           tertiary: '#7E8E85',
-          'primary-light': '#10140F',
-          'secondary-light': '#4B5B52',
-          'tertiary-light': '#5B6A61',
+          'primary-light': '#111613',
+          'secondary-light': '#4C5951',
+          'tertiary-light': '#647269',
         },
         brand: {
           400: '#2F9474',
@@ -40,8 +40,8 @@ export default {
         },
       },
       fontFamily: {
-        sans: ['"DM Sans"', 'system-ui', 'sans-serif'],
-        mono: ['"IBM Plex Mono"', '"Noto Sans Bengali"', 'monospace'],
+        sans: ['"Plus Jakarta Sans"', '"Noto Sans Bengali"', 'system-ui', 'sans-serif'],
+        mono: ['"Plus Jakarta Sans"', '"Noto Sans Bengali"', 'system-ui', 'sans-serif'],
       },
       borderRadius: {
         none: '0px',

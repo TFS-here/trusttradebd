@@ -1,18 +1,24 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Noto+Sans+Bengali:wght@400;500;600&display=swap');
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 :root {
-  color-scheme: dark;
-}
-html.light {
   color-scheme: light;
+}
+html.dark {
+  color-scheme: dark;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 /* visible keyboard focus everywhere — never remove this */
@@ -42,16 +48,16 @@ html.light :focus-visible,
   }
 
   body {
-    background-color: #0D110F;
-    color: #EDEFEC;
-    font-family: 'DM Sans', system-ui, sans-serif;
+    background-color: #F6F7F5;
+    color: #111613;
+    font-family: 'Plus Jakarta Sans', 'Noto Sans Bengali', system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
 
-  html.light body {
-    background-color: #F2F4F1;
-    color: #10140F;
+  html.dark body {
+    background-color: #0D110F;
+    color: #EDEFEC;
   }
 
   ::-webkit-scrollbar {
@@ -59,29 +65,29 @@ html.light :focus-visible,
     height: 6px;
   }
   ::-webkit-scrollbar-track {
-    background: #0D110F;
+    background: #F6F7F5;
   }
   ::-webkit-scrollbar-thumb {
-    background: #324039;
+    background: #D2D8D1;
     border-radius: 4px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: #2F9474;
+    background: #176B4F;
   }
 
-  html.light ::-webkit-scrollbar-track {
-    background: #F2F4F1;
+  html.dark ::-webkit-scrollbar-track {
+    background: #0D110F;
   }
-  html.light ::-webkit-scrollbar-thumb {
-    background: #CBD2C8;
+  html.dark ::-webkit-scrollbar-thumb {
+    background: #324039;
   }
 
   ::selection {
+    background: rgba(23, 107, 79, 0.18);
+    color: #111613;
+  }
+  html.dark ::selection {
     background: rgba(31, 122, 92, 0.3);
     color: #EDEFEC;
-  }
-  html.light ::selection {
-    background: rgba(23, 107, 79, 0.2);
-    color: #10140F;
   }
 }

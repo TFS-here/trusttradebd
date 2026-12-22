@@ -91,13 +91,13 @@ export const LIGHT_PALETTE: ThemePalette = {
 };
 
 export const FONTS = {
-  sans: 'DMSans_400Regular',
-  sansMedium: 'DMSans_500Medium',
-  sansSemiBold: 'DMSans_600SemiBold',
-  sansBold: 'DMSans_700Bold',
-  mono: 'IBMPlexMono_400Regular',
-  monoMedium: 'IBMPlexMono_500Medium',
-  monoSemiBold: 'IBMPlexMono_600SemiBold',
+  sans: 'PlusJakartaSans_400Regular',
+  sansMedium: 'PlusJakartaSans_500Medium',
+  sansSemiBold: 'PlusJakartaSans_600SemiBold',
+  sansBold: 'PlusJakartaSans_700Bold',
+  mono: 'PlusJakartaSans_400Regular',
+  monoMedium: 'PlusJakartaSans_500Medium',
+  monoSemiBold: 'PlusJakartaSans_600SemiBold',
   bengali: 'NotoSansBengali_400Regular',
   bengaliSemiBold: 'NotoSansBengali_600SemiBold',
 } as const;

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link, NavLink, useNavigate, useLocation } from 'react-router-dom';
-import { ChevronDown, LogOut, Menu, Moon, ShoppingCart, Sun, Wallet, X } from 'lucide-react';
+import { ChevronDown, LogOut, Menu, Moon, Search, ShoppingCart, Sun, Wallet, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useCart } from '../../context/CartContext';
 import { getSafeImageSrc } from '../../utils/safeUrl';
@@ -203,8 +203,8 @@ const UserMenu = ({ user, onLogout }) => {
 };
 
 const getInitialTheme = () => {
-  if (typeof document === 'undefined') return 'dark';
-  return document.documentElement.classList.contains('light') ? 'light' : 'dark';
+  if (typeof document === 'undefined') return 'light';
+  return document.documentElement.classList.contains('dark') ? 'dark' : 'light';
 };
 
 const Navbar = () => {
@@ -215,6 +215,24 @@ const Navbar = () => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
   const [theme, setTheme] = useState(getInitialTheme);
+  const [navSearch, setNavSearch] = useState('');
+
+  useEffect(() => {
+    if (location.pathname === '/') {
+      const q = new URLSearchParams(location.search).get('search') || '';
+      setNavSearch(q);
+    }
+  }, [location.pathname, location.search]);
+
+  const handleNavSearch = (e) => {
+    e.preventDefault();
+    const trimmed = navSearch.trim();
+    if (trimmed) {
+      navigate(`/?search=${encodeURIComponent(trimmed)}`);
+    } else {
+      navigate('/');
+    }
+  };
 
   useEffect(() => {
     setMobileOpen(false);
@@ -246,7 +264,7 @@ const Navbar = () => {
     }
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', next === 'light' ? '#F2F4F1' : '#0D110F');
+      metaTheme.setAttribute('content', next === 'light' ? '#F6F7F5' : '#0D110F');
     }
     setTheme(next);
   };
@@ -283,12 +301,33 @@ const Navbar = () => {
           className="max-w-7xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-4"
         >
           {/* Left: Brand mark */}
-          <Link to="/" className="flex items-center gap-2 min-w-0 shrink">
+          <Link to="/" className="flex items-center gap-2 min-w-0 shrink-0">
             <LogoIcon size="md" />
             <span className="font-sans font-semibold text-[15px] sm:text-[16px] tracking-tight text-ink-primary-light dark:text-ink-primary truncate">
               TrustTrade BD
             </span>
           </Link>
+
+          {/* Center: Standard marketplace search (desktop) */}
+          <form
+            onSubmit={handleNavSearch}
+            role="search"
+            className="hidden md:flex flex-1 max-w-md mx-2 lg:mx-6 relative"
+          >
+            <Search
+              aria-hidden="true"
+              strokeWidth={1.5}
+              className="w-4 h-4 text-ink-tertiary-light dark:text-ink-tertiary absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+            />
+            <input
+              type="search"
+              value={navSearch}
+              onChange={(e) => setNavSearch(e.target.value)}
+              placeholder="Search products"
+              aria-label="Search products"
+              className="w-full h-9 rounded-md pl-9 pr-3 text-[13.5px] bg-canvas-light dark:bg-surface-raised border border-border-hairline-light dark:border-border-hairline text-ink-primary-light dark:text-ink-primary placeholder:text-ink-tertiary-light dark:placeholder:text-ink-tertiary focus:outline-none focus:bg-surface-light dark:focus:bg-surface focus:border-brand-light-500 dark:focus:border-brand-400 transition-colors duration-150"
+            />
+          </form>
 
           {/* Right cluster: links, wallet chip, cart, theme, user menu (desktop), drawer toggle (mobile) */}
           <div className="flex items-center gap-1.5 sm:gap-4 shrink-0">
