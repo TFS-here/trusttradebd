@@ -248,4 +248,47 @@ describe('Sandbox Demo Payment Gateway Fallback (Recruiter Demo)', () => {
     expect((await User.findById(buyer.userId)).wallet.escrowBalance).toBe(2500);
     expect(await Transaction.countDocuments({ order: orderId })).toBe(3);
   });
+
+  test('Gateway callback POST endpoints allow external sandbox/WebView origins while regular APIs stay CORS-locked', async () => {
+    const buyer = await createVerifiedUser({
+      name: 'CORS Callback Buyer',
+      email: 'cors.callback@test.bd',
+      balance: 0,
+    });
+
+    // External origin on normal API route must still return 403
+    const blockedApi = await request(app)
+      .post('/api/wallet/deposit')
+      .set('Origin', 'https://sandbox.sslcommerz.com')
+      .set('Authorization', `Bearer ${buyer.token}`)
+      .send({ amount: 500 });
+    expect(blockedApi.status).toBe(403);
+    expect(blockedApi.body.message).toBe('Origin not allowed by CORS.');
+
+    // Public SSLCommerz form redirect callback must NOT fail CORS
+    const sslcRedirect = await request(app)
+      .post('/api/wallet/deposit/fail')
+      .set('Origin', 'https://sandbox.sslcommerz.com')
+      .type('form')
+      .send({ tran_id: 'TTW_NONEXISTENT_1' });
+    expect(sslcRedirect.status).toBe(302);
+    expect(sslcRedirect.headers['access-control-allow-origin']).toBeUndefined();
+
+    // Demo checkout form submit from WebView sending Origin: null must NOT fail CORS
+    env.SSLC.DEMO_MODE = true;
+    const initRes = await request(app)
+      .post('/api/wallet/deposit')
+      .set('Authorization', `Bearer ${buyer.token}`)
+      .send({ amount: 300 });
+    const token = new URL(initRes.body.data.GatewayPageURL).searchParams.get('token');
+
+    const nullOriginComplete = await request(app)
+      .post('/api/payment/demo-checkout/complete')
+      .set('Origin', 'null')
+      .type('form')
+      .send({ token, action: 'success', method: 'bKash Sandbox' });
+    expect(nullOriginComplete.status).toBe(302);
+    expect(nullOriginComplete.headers.location).toContain('/wallet?payment=success');
+    expect((await User.findById(buyer.userId)).wallet.balance).toBe(300);
+  });
 });

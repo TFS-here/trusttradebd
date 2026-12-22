@@ -51,23 +51,49 @@ const rawOrigins = (env.CLIENT_URL || 'http://localhost:3000')
   .filter(Boolean);
 const allowsWildcard = rawOrigins.includes('*');
 
+// Payment gateway browser-POST redirects & server webhooks legitimately arrive
+// from external gateway origins (e.g. sandbox.sslcommerz.com) or WebView forms;
+// security on these routes is enforced by server-side val_id / HMAC checks.
+const PUBLIC_GATEWAY_CALLBACK_PATHS = new Set([
+  '/api/payment/success',
+  '/api/payment/fail',
+  '/api/payment/cancel',
+  '/api/payment/ipn',
+  '/api/payment/demo-checkout',
+  '/api/payment/demo-checkout/complete',
+  '/api/wallet/deposit/success',
+  '/api/wallet/deposit/fail',
+  '/api/wallet/deposit/cancel',
+  '/api/wallet/deposit/ipn',
+]);
+
 app.use(
-  cors({
-    origin: (origin, callback) => {
-      // Allow requests with no origin (like mobile apps, curl, server-to-server)
-      if (!origin) return callback(null, true);
-      const normalized = origin.replace(/\/+$/, '');
-      if (rawOrigins.includes(normalized)) {
-        return callback(null, true);
-      }
-      if (allowsWildcard && env.NODE_ENV !== 'production') {
-        return callback(null, true);
-      }
-      return callback(ApiError.forbidden('Origin not allowed by CORS.'));
-    },
-    credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'idempotency-key', 'x-idempotency-key'],
+  cors((req, callback) => {
+    const normalizedPath = (req.path || '').replace(/\/+$/, '');
+    if (PUBLIC_GATEWAY_CALLBACK_PATHS.has(normalizedPath)) {
+      return callback(null, { origin: false });
+    }
+
+    const reqHost = req.get('host');
+    const sameOriginUrl = reqHost ? `${req.protocol}://${reqHost}`.replace(/\/+$/, '') : '';
+
+    return callback(null, {
+      origin: (origin, originCb) => {
+        // Allow requests with no origin (like mobile apps, curl, server-to-server)
+        if (!origin) return originCb(null, true);
+        const normalized = origin.replace(/\/+$/, '');
+        if (rawOrigins.includes(normalized) || (sameOriginUrl && normalized === sameOriginUrl)) {
+          return originCb(null, true);
+        }
+        if (allowsWildcard && env.NODE_ENV !== 'production') {
+          return originCb(null, true);
+        }
+        return originCb(ApiError.forbidden('Origin not allowed by CORS.'));
+      },
+      credentials: true,
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'idempotency-key', 'x-idempotency-key'],
+    });
   })
 );
 
