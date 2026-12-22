@@ -17,6 +17,7 @@ const Order = require('../models/Order.model');
 const WalletDeposit = require('../models/WalletDeposit.model');
 const Transaction = require('../models/Transaction.model');
 const { resetDemoGatewayCache } = require('../utils/demoPaymentGateway');
+const { runWithTransactionRetry } = require('../utils/runWithTransactionRetry');
 const { connectTestDB, clearTestDB, disconnectTestDB } = require('./db.setup');
 
 let prevSslcConfig;
@@ -290,5 +291,108 @@ describe('Sandbox Demo Payment Gateway Fallback (Recruiter Demo)', () => {
     expect(nullOriginComplete.status).toBe(302);
     expect(nullOriginComplete.headers.location).toContain('/wallet?payment=success');
     expect((await User.findById(buyer.userId)).wallet.balance).toBe(300);
+  });
+
+  test('Wallet deposit/success falls back to validationserverAPI val_id check and Vercel sandbox defaults DEMO_MODE', async () => {
+    const PaymentService = require('../services/payment.service');
+
+    const buyer = await createVerifiedUser({
+      name: 'ValId Fallback Buyer',
+      email: 'valid.fallback@test.bd',
+      balance: 25,
+    });
+
+    env.SSLC.DEMO_MODE = true;
+    const initRes = await request(app)
+      .post('/api/wallet/deposit')
+      .set('Authorization', `Bearer ${buyer.token}`)
+      .send({ amount: 400 });
+    const tranId = initRes.body.data.tran_id;
+
+    // Simulate broken tran_id query while val_id validation returns VALID
+    jest
+      .spyOn(SSLCommerzPayment.prototype, 'transactionQueryByTransactionId')
+      .mockResolvedValueOnce({ status: 'FAILED' });
+    jest
+      .spyOn(PaymentService, 'verifyPaymentWithSSLCommerz')
+      .mockResolvedValueOnce({
+        status: 'VALID',
+        tran_id: tranId,
+        val_id: 'VAL_REAL_400',
+        amount: '400.00',
+        currency_type: 'BDT',
+        store_id: 'testbox',
+      });
+
+    const successRes = await request(app)
+      .post('/api/wallet/deposit/success')
+      .set('Origin', 'https://sandbox.sslcommerz.com')
+      .type('form')
+      .send({ tran_id: tranId, val_id: 'VAL_REAL_400' });
+
+    expect(successRes.status).toBe(302);
+    expect(successRes.headers.location).toContain('/wallet?payment=success');
+    expect((await User.findById(buyer.userId)).wallet.balance).toBe(425);
+
+    // Verify env.js defaults DEMO_MODE=true on Vercel sandbox, and false when IS_SANDBOX is false
+    const origVercel = process.env.VERCEL;
+    const origNodeEnv = process.env.NODE_ENV;
+    const origSandbox = process.env.SSLC_IS_SANDBOX;
+    const origDemo = process.env.SSLC_DEMO_MODE;
+    try {
+      process.env.VERCEL = '1';
+      process.env.NODE_ENV = 'production';
+      process.env.SSLC_IS_SANDBOX = 'true';
+      delete process.env.SSLC_DEMO_MODE;
+      jest.isolateModules(() => {
+        const vercelSandboxEnv = require('../config/env');
+        expect(vercelSandboxEnv.SSLC.DEMO_MODE).toBe(true);
+      });
+
+      process.env.SSLC_IS_SANDBOX = 'false';
+      jest.isolateModules(() => {
+        const vercelLiveEnv = require('../config/env');
+        expect(vercelLiveEnv.SSLC.DEMO_MODE).toBe(false);
+        expect(vercelLiveEnv.SSLC.DEMO_FALLBACK).toBe(false);
+      });
+    } finally {
+      if (origVercel === undefined) delete process.env.VERCEL;
+      else process.env.VERCEL = origVercel;
+      if (origNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = origNodeEnv;
+      if (origSandbox === undefined) delete process.env.SSLC_IS_SANDBOX;
+      else process.env.SSLC_IS_SANDBOX = origSandbox;
+      if (origDemo === undefined) delete process.env.SSLC_DEMO_MODE;
+      else process.env.SSLC_DEMO_MODE = origDemo;
+    }
+  });
+
+  test('runWithTransactionRetry retries transient 5ms IX lock errors cleanly and does not retry permanent errors', async () => {
+
+    let lockAttempts = 0;
+    const lockOk = await runWithTransactionRetry(
+      async () => {
+        lockAttempts += 1;
+        if (lockAttempts < 3) {
+          throw new Error("Unable to acquire IX lock on '{Collection : test.users}' within 5ms.");
+        }
+        return 'settled';
+      },
+      { maxAttempts: 4, baseDelayMs: 5 }
+    );
+    expect(lockOk).toBe('settled');
+    expect(lockAttempts).toBe(3);
+
+    let fatalAttempts = 0;
+    await expect(
+      runWithTransactionRetry(
+        async () => {
+          fatalAttempts += 1;
+          throw new Error('Permanent business rule violation');
+        },
+        { maxAttempts: 4, baseDelayMs: 5 }
+      )
+    ).rejects.toThrow('Permanent business rule violation');
+    expect(fatalAttempts).toBe(1);
   });
 });

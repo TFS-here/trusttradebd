@@ -17,6 +17,7 @@ const {
   extractSafeGatewayReason,
 } = require('../utils/sslcommerzHelpers');
 const { initSslcommerzOrDemo } = require('../utils/demoPaymentGateway');
+const { runWithTransactionRetry } = require('../utils/runWithTransactionRetry');
 
 const VALIDATION_URL_SANDBOX = 'https://sandbox.sslcommerz.com/validator/api/validationserverAPI.php';
 const VALIDATION_URL_LIVE = 'https://securepay.sslcommerz.com/validator/api/validationserverAPI.php';
@@ -305,75 +306,78 @@ class PaymentService {
     depositDescription,
     reqMarkFailed,
   }) {
-    const session = await mongoose.startSession();
-    session.startTransaction();
-
     try {
-      const sessionOrder = await Order.findById(orderId).session(session);
-      if (!sessionOrder) {
-        throw new Error(`Order ${orderId} disappeared during transaction.`);
-      }
+      const outcome = await runWithTransactionRetry(async (session) => {
+        const sessionOrder = await Order.findById(orderId).session(session);
+        if (!sessionOrder) {
+          throw new Error(`Order ${orderId} disappeared during transaction.`);
+        }
 
-      if (sessionOrder.paymentStatus !== 'PENDING') {
-        await session.abortTransaction();
+        if (sessionOrder.paymentStatus !== 'PENDING') {
+          await session.abortTransaction();
+          return { alreadyProcessed: true, orderId: sessionOrder._id };
+        }
+
+        sessionOrder.transitionEscrow('LOCKED', { _id: null, role: 'system' }, historyNote);
+
+        sessionOrder.paymentStatus = 'ESCROWED';
+        sessionOrder.sslcommerz = {
+          tran_id: tranId,
+          val_id: valId,
+          paidAt: new Date(),
+        };
+
+        await sessionOrder.save({ session });
+
+        // Step 1: Record deposit into buyer wallet
+        await Transaction.record(session, {
+          userId: sessionOrder.buyer,
+          type: 'DEPOSIT',
+          amount: sessionOrder.totalAmount,
+          walletField: 'balance',
+          operation: 'increment',
+          orderId: sessionOrder._id,
+          initiatedBy: sessionOrder.buyer,
+          description: depositDescription,
+        });
+
+        // Step 2: Lock funds from balance into escrow
+        await Transaction.record(session, {
+          userId: sessionOrder.buyer,
+          type: 'ORDER_LOCK',
+          amount: sessionOrder.totalAmount,
+          walletField: 'balance',
+          operation: 'decrement',
+          orderId: sessionOrder._id,
+          initiatedBy: sessionOrder.buyer,
+          description: `Funds locked in escrow for order #${sessionOrder._id}`,
+        });
+
+        await Transaction.record(session, {
+          userId: sessionOrder.buyer,
+          type: 'ORDER_LOCK',
+          amount: sessionOrder.totalAmount,
+          walletField: 'escrowBalance',
+          operation: 'increment',
+          orderId: sessionOrder._id,
+          initiatedBy: sessionOrder.buyer,
+          description: `Escrow hold placed for order #${sessionOrder._id}`,
+        });
+
+        return { alreadyProcessed: false, orderId: sessionOrder._id };
+      });
+
+      if (outcome.alreadyProcessed) {
         return { success: true, message: 'Payment already processed (concurrent).' };
       }
 
-      sessionOrder.transitionEscrow('LOCKED', { _id: null, role: 'system' }, historyNote);
-
-      sessionOrder.paymentStatus = 'ESCROWED';
-      sessionOrder.sslcommerz = {
-        tran_id: tranId,
-        val_id: valId,
-        paidAt: new Date(),
-      };
-
-      await sessionOrder.save({ session });
-
-      // Step 1: Record deposit into buyer wallet
-      await Transaction.record(session, {
-        userId: sessionOrder.buyer,
-        type: 'DEPOSIT',
-        amount: sessionOrder.totalAmount,
-        walletField: 'balance',
-        operation: 'increment',
-        orderId: sessionOrder._id,
-        initiatedBy: sessionOrder.buyer,
-        description: depositDescription,
-      });
-
-      // Step 2: Lock funds from balance into escrow
-      await Transaction.record(session, {
-        userId: sessionOrder.buyer,
-        type: 'ORDER_LOCK',
-        amount: sessionOrder.totalAmount,
-        walletField: 'balance',
-        operation: 'decrement',
-        orderId: sessionOrder._id,
-        initiatedBy: sessionOrder.buyer,
-        description: `Funds locked in escrow for order #${sessionOrder._id}`,
-      });
-
-      await Transaction.record(session, {
-        userId: sessionOrder.buyer,
-        type: 'ORDER_LOCK',
-        amount: sessionOrder.totalAmount,
-        walletField: 'escrowBalance',
-        operation: 'increment',
-        orderId: sessionOrder._id,
-        initiatedBy: sessionOrder.buyer,
-        description: `Escrow hold placed for order #${sessionOrder._id}`,
-      });
-
-      await session.commitTransaction();
-
       // Async email
-      Order.findById(sessionOrder._id)
+      Order.findById(outcome.orderId)
         .populate('buyer', 'name email')
         .populate('items.product', 'title')
         .then((populated) => {
           if (populated?.buyer?.email) {
-            const orderUrl = `${getTrustedPrimaryClientUrl()}/orders/${sessionOrder._id}`;
+            const orderUrl = `${getTrustedPrimaryClientUrl()}/orders/${outcome.orderId}`;
             sendOrderConfirmationEmail(populated.buyer.email, populated.buyer.name, populated, orderUrl).catch(
               (err) => console.error('[PaymentService] Email send error:', err)
             );
@@ -383,11 +387,8 @@ class PaymentService {
 
       return { success: true, message: 'Payment verified and funds escrowed.' };
     } catch (txErr) {
-      await session.abortTransaction();
       if (reqMarkFailed) await reqMarkFailed();
       throw ApiError.internal(`Payment processing failed: ${txErr.message}`);
-    } finally {
-      session.endSession();
     }
   }
 }

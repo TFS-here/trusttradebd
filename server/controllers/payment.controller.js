@@ -342,9 +342,19 @@ const completeDemoCheckout = async (req, res) => {
           amount: payload.amount,
           methodLabel: method,
         });
+        if (!result.ok) {
+          console.warn('[DemoCheckout] Wallet deposit settlement rejected:', {
+            reason: result.reason,
+            tran_id: payload.tran_id,
+          });
+        }
         return res.redirect(`${clientUrl}/wallet?payment=${result.ok ? 'success' : 'failed'}`);
       }
 
+      console.info('[DemoCheckout] Wallet deposit cancelled/failed by user action:', {
+        action,
+        tran_id: payload.tran_id,
+      });
       await markDemoWalletDepositFailed({
         tran_id: payload.tran_id,
         userId: payload.userId,
@@ -363,6 +373,13 @@ const completeDemoCheckout = async (req, res) => {
         amount: payload.amount,
         methodLabel: method,
       });
+      if (!result.success) {
+        console.warn('[DemoCheckout] Order escrow settlement rejected:', {
+          message: result.message,
+          orderId: payload.orderId,
+          tran_id: payload.tran_id,
+        });
+      }
       return res.redirect(`${orderBase}?payment=${result.success ? 'success' : 'failed'}`);
     }
 

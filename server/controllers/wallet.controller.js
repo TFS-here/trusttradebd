@@ -15,6 +15,8 @@ const {
   extractSafeGatewayReason,
 } = require('../utils/sslcommerzHelpers');
 const { initSslcommerzOrDemo } = require('../utils/demoPaymentGateway');
+const { runWithTransactionRetry } = require('../utils/runWithTransactionRetry');
+const PaymentService = require('../services/payment.service');
 
 const TRAN_ID_REGEX = /^[A-Za-z0-9_-]{8,80}$/;
 
@@ -213,11 +215,8 @@ const deposit = async (req, res, next) => {
 /**
  * Atomically settles a PENDING WalletDeposit inside a MongoDB ACID transaction.
  */
-const settleWalletDepositTransaction = async ({ depositId, valId, descriptionSuffix = '' }) => {
-  const session = await mongoose.startSession();
-  session.startTransaction();
-
-  try {
+const settleWalletDepositTransaction = ({ depositId, valId, descriptionSuffix = '' }) =>
+  runWithTransactionRetry(async (session) => {
     const claimed = await WalletDeposit.findOneAndUpdate(
       { _id: depositId, status: 'PENDING' },
       {
@@ -245,15 +244,8 @@ const settleWalletDepositTransaction = async ({ depositId, valId, descriptionSuf
       description: `Wallet top-up of ৳${claimed.amount} (TXN: ${claimed.tran_id})${descriptionSuffix}`,
     });
 
-    await session.commitTransaction();
     return { ok: true, alreadyProcessed: false, amount: claimed.amount };
-  } catch (err) {
-    await session.abortTransaction();
-    throw err;
-  } finally {
-    session.endSession();
-  }
-};
+  });
 
 /**
  * Verifies an SSLCommerz wallet deposit against both the gateway and the
@@ -286,9 +278,26 @@ const verifyAndSettleDeposit = async ({ tran_id, val_id }) => {
   const storePasswd = env.SSLC.STORE_PASSWD;
   const isLive = !env.SSLC.IS_SANDBOX;
   const sslcz = new SSLCommerzPayment(storeId, storePasswd, isLive);
-  let validationResponse = await sslcz.transactionQueryByTransactionId({
-    tran_id: depositRecord.tran_id,
-  });
+  const cleanValId = typeof val_id === 'string' ? val_id.trim() : '';
+
+  let validationTimerId = null;
+  let validationResponse = null;
+  try {
+    const queryTimeout = new Promise((_, reject) => {
+      validationTimerId = setTimeout(() => {
+        reject(new Error('SSLCommerz transactionQueryByTransactionId timed out (8s).'));
+      }, 8000);
+      if (typeof validationTimerId.unref === 'function') validationTimerId.unref();
+    });
+    validationResponse = await Promise.race([
+      sslcz.transactionQueryByTransactionId({ tran_id: depositRecord.tran_id }),
+      queryTimeout,
+    ]);
+  } catch (queryErr) {
+    console.warn('[Wallet] SSLCommerz tran_id library query failed:', queryErr.message);
+  } finally {
+    if (validationTimerId) clearTimeout(validationTimerId);
+  }
 
   // sslcommerz-lts's fetch.js hardcodes POST even on GET validator endpoints;
   // fall back to a clean HTTPS GET if the library call did not return element[].
@@ -305,10 +314,21 @@ const verifyAndSettleDeposit = async ({ tran_id, val_id }) => {
     }
   }
 
-  const elements = Array.isArray(validationResponse?.element)
+  let elements = Array.isArray(validationResponse?.element)
     ? validationResponse.element
     : [];
-  const cleanValId = typeof val_id === 'string' ? val_id.trim() : '';
+
+  // Fallback to real-time validationserverAPI.php when val_id is present and tran_id query returned nothing.
+  if (elements.length === 0 && cleanValId) {
+    try {
+      const valCheck = await PaymentService.verifyPaymentWithSSLCommerz(cleanValId);
+      if (valCheck && typeof valCheck === 'object') {
+        elements = [valCheck];
+      }
+    } catch (valErr) {
+      console.error('[Wallet] SSLCommerz val_id validator fallback failed:', valErr.message);
+    }
+  }
 
   const matched = elements.find((el) => {
     if (!el || !['VALID', 'VALIDATED'].includes(el.status)) return false;
@@ -336,6 +356,11 @@ const verifyAndSettleDeposit = async ({ tran_id, val_id }) => {
   });
 
   if (!matched) {
+    console.warn('[Wallet] SSLCommerz deposit validation did not match:', {
+      tran_id: depositRecord.tran_id,
+      elementCount: elements.length,
+      hasValId: Boolean(cleanValId),
+    });
     return { ok: false, reason: 'validation_failed' };
   }
 
@@ -403,6 +428,11 @@ const depositSuccess = async (req, res) => {
     });
 
     if (!result.ok) {
+      console.warn('[Wallet] Deposit success verification rejected:', {
+        reason: result.reason,
+        tran_id: req.body?.tran_id,
+        hasValId: Boolean(req.body?.val_id),
+      });
       return res.redirect(`${clientUrl}/wallet?payment=failed`);
     }
 
