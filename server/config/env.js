@@ -40,6 +40,13 @@ const env = {
     IS_SANDBOX:
       parseBooleanEnv(process.env.SSLC_IS_SANDBOX) ||
       parseBooleanEnv(process.env.SSLCOMMERZ_IS_SANDBOX),
+    DEMO_MODE: parseBooleanEnv(process.env.SSLC_DEMO_MODE),
+    DEMO_FALLBACK:
+      process.env.SSLC_DEMO_FALLBACK !== undefined
+        ? parseBooleanEnv(process.env.SSLC_DEMO_FALLBACK)
+        : (parseBooleanEnv(process.env.SSLC_IS_SANDBOX) ||
+            parseBooleanEnv(process.env.SSLCOMMERZ_IS_SANDBOX)) &&
+          (process.env.NODE_ENV || 'development') !== 'test',
   },
   
   // Pathao Courier

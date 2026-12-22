@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { AnimatePresence } from 'framer-motion';
 import { Download, MessageSquare, RefreshCw } from 'lucide-react';
 import { orderApi } from '../../api/orderApi';
@@ -48,6 +48,7 @@ const PartyAvatar = ({ party, displayName }) => {
 
 const OrderDetail = ({ role = 'buyer' }) => {
   const { id } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { toast, confirm } = useFeedback();
 
   const [order, setOrder] = useState(null);
@@ -72,6 +73,24 @@ const OrderDetail = ({ role = 'buyer' }) => {
   useEffect(() => {
     fetchOrder();
   }, [fetchOrder]);
+
+  useEffect(() => {
+    const paymentStatus = searchParams.get('payment');
+    if (!paymentStatus) return;
+
+    if (paymentStatus === 'success') {
+      toast.success('Payment verified and locked in escrow');
+      fetchOrder();
+    } else if (paymentStatus === 'cancelled') {
+      toast.info('Payment was cancelled');
+    } else if (paymentStatus === 'failed') {
+      toast.error('Payment failed before completion');
+    }
+
+    const next = new URLSearchParams(searchParams);
+    next.delete('payment');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams, toast, fetchOrder]);
 
   useEffect(() => {
     const syncLatest = () => {

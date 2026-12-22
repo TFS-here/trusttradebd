@@ -14,6 +14,7 @@ const {
   formatCustomerPhone,
   extractSafeGatewayReason,
 } = require('../utils/sslcommerzHelpers');
+const { initSslcommerzOrDemo } = require('../utils/demoPaymentGateway');
 
 const TRAN_ID_REGEX = /^[A-Za-z0-9_-]{8,80}$/;
 
@@ -151,13 +152,30 @@ const deposit = async (req, res, next) => {
     const sslcz = new SSLCommerzPayment(storeId, storePasswd, isLive);
 
     try {
-      const apiResponse = await sslcz.init(data);
-      if (apiResponse?.GatewayPageURL) {
+      const initResult = await initSslcommerzOrDemo({
+        sslcz,
+        sslData: data,
+        effectiveApiUrl,
+        demoContext: {
+          kind: 'wallet',
+          tran_id,
+          userId: req.user._id.toString(),
+          amount: rounded,
+          title: 'Wallet Deposit',
+          customerName: req.user.name,
+        },
+      });
+      if (initResult?.GatewayPageURL) {
         return res.status(200).json({
           status: 'success',
-          data: { GatewayPageURL: apiResponse.GatewayPageURL, tran_id },
+          data: {
+            GatewayPageURL: initResult.GatewayPageURL,
+            tran_id,
+            demoMode: initResult.isDemoGateway,
+          },
         });
       }
+      const apiResponse = initResult?.apiResponse;
       console.error('[Wallet] SSLCommerz init failed:', {
         status: apiResponse?.status,
         failedreason: apiResponse?.failedreason,
@@ -189,6 +207,51 @@ const deposit = async (req, res, next) => {
     }
   } catch (err) {
     next(err);
+  }
+};
+
+/**
+ * Atomically settles a PENDING WalletDeposit inside a MongoDB ACID transaction.
+ */
+const settleWalletDepositTransaction = async ({ depositId, valId, descriptionSuffix = '' }) => {
+  const session = await mongoose.startSession();
+  session.startTransaction();
+
+  try {
+    const claimed = await WalletDeposit.findOneAndUpdate(
+      { _id: depositId, status: 'PENDING' },
+      {
+        $set: {
+          status: 'COMPLETED',
+          val_id: String(valId || ''),
+          completedAt: new Date(),
+        },
+      },
+      { new: true, session }
+    );
+
+    if (!claimed) {
+      await session.abortTransaction();
+      return { ok: true, alreadyProcessed: true };
+    }
+
+    await Transaction.record(session, {
+      userId: claimed.user,
+      type: 'DEPOSIT',
+      amount: claimed.amount,
+      walletField: 'balance',
+      operation: 'increment',
+      initiatedBy: claimed.user,
+      description: `Wallet top-up of ৳${claimed.amount} (TXN: ${claimed.tran_id})${descriptionSuffix}`,
+    });
+
+    await session.commitTransaction();
+    return { ok: true, alreadyProcessed: false, amount: claimed.amount };
+  } catch (err) {
+    await session.abortTransaction();
+    throw err;
+  } finally {
+    session.endSession();
   }
 };
 
@@ -276,45 +339,55 @@ const verifyAndSettleDeposit = async ({ tran_id, val_id }) => {
     return { ok: false, reason: 'validation_failed' };
   }
 
-  const session = await mongoose.startSession();
-  session.startTransaction();
+  return settleWalletDepositTransaction({
+    depositId: depositRecord._id,
+    valId: matched.val_id || cleanValId || '',
+  });
+};
 
-  try {
-    const claimed = await WalletDeposit.findOneAndUpdate(
-      { _id: depositRecord._id, status: 'PENDING' },
-      {
-        $set: {
-          status: 'COMPLETED',
-          val_id: String(matched.val_id || cleanValId || ''),
-          completedAt: new Date(),
-        },
-      },
-      { new: true, session }
-    );
-
-    if (!claimed) {
-      await session.abortTransaction();
-      return { ok: true, alreadyProcessed: true };
-    }
-
-    await Transaction.record(session, {
-      userId: claimed.user,
-      type: 'DEPOSIT',
-      amount: claimed.amount,
-      walletField: 'balance',
-      operation: 'increment',
-      initiatedBy: claimed.user,
-      description: `Wallet top-up of ৳${claimed.amount} (TXN: ${claimed.tran_id})`,
-    });
-
-    await session.commitTransaction();
-    return { ok: true, alreadyProcessed: false, amount: claimed.amount };
-  } catch (err) {
-    await session.abortTransaction();
-    throw err;
-  } finally {
-    session.endSession();
+/**
+ * Settles a sandbox demo wallet deposit after HMAC checkout token verification.
+ */
+const settleDemoWalletDeposit = async ({ tran_id, userId, amount, methodLabel = 'Sandbox Demo' }) => {
+  const cleanTranId = typeof tran_id === 'string' ? tran_id.trim() : '';
+  if (!TRAN_ID_REGEX.test(cleanTranId)) {
+    return { ok: false, reason: 'invalid_tran_id' };
   }
+
+  const depositRecord = await WalletDeposit.findOne({ tran_id: cleanTranId });
+  if (!depositRecord) return { ok: false, reason: 'not_found' };
+  if (depositRecord.user.toString() !== String(userId)) {
+    return { ok: false, reason: 'user_mismatch' };
+  }
+  if (Math.abs(depositRecord.amount - Number(amount)) > 0.01) {
+    return { ok: false, reason: 'amount_mismatch' };
+  }
+  if (depositRecord.status === 'COMPLETED') {
+    return { ok: true, alreadyProcessed: true };
+  }
+  if (depositRecord.status !== 'PENDING') {
+    return { ok: false, reason: 'not_pending' };
+  }
+
+  return settleWalletDepositTransaction({
+    depositId: depositRecord._id,
+    valId: `DEMO_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+    descriptionSuffix: ` via ${methodLabel}`,
+  });
+};
+
+/**
+ * Marks a pending demo wallet deposit as FAILED without altering balances.
+ */
+const markDemoWalletDepositFailed = async ({ tran_id, userId }) => {
+  const cleanTranId = typeof tran_id === 'string' ? tran_id.trim() : '';
+  if (!TRAN_ID_REGEX.test(cleanTranId)) return false;
+
+  await WalletDeposit.findOneAndUpdate(
+    { tran_id: cleanTranId, user: userId, status: 'PENDING' },
+    { $set: { status: 'FAILED' } }
+  );
+  return true;
 };
 
 /**
@@ -507,5 +580,7 @@ module.exports = {
   depositFail, 
   depositCancel, 
   withdraw, 
-  getTransactions 
+  getTransactions,
+  settleDemoWalletDeposit,
+  markDemoWalletDepositFailed,
 };

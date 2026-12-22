@@ -5,6 +5,8 @@ const {
   handleSuccess,
   handleFail,
   handleCancel,
+  renderDemoCheckout,
+  completeDemoCheckout,
 } = require('../controllers/payment.controller');
 const { protect } = require('../middleware/auth.middleware');
 const { roleGuard } = require('../middleware/role.middleware');
@@ -30,6 +32,10 @@ router.post(
 router.post('/success', handleSuccess);
 router.post('/fail',    handleFail);
 router.post('/cancel',  handleCancel);
+
+// Built-in sandbox demo checkout fallback (active only in sandbox mode)
+router.get('/demo-checkout', renderDemoCheckout);
+router.post('/demo-checkout/complete', completeDemoCheckout);
 
 // ── Protected Routes ─────────────────────────────────────────────
 router.use(protect);

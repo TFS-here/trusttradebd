@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const https = require('https');
 const mongoose = require('mongoose');
 const SSLCommerzPayment = require('sslcommerz-lts');
@@ -15,6 +16,7 @@ const {
   formatPostcode,
   extractSafeGatewayReason,
 } = require('../utils/sslcommerzHelpers');
+const { initSslcommerzOrDemo } = require('../utils/demoPaymentGateway');
 
 const VALIDATION_URL_SANDBOX = 'https://sandbox.sslcommerz.com/validator/api/validationserverAPI.php';
 const VALIDATION_URL_LIVE = 'https://securepay.sslcommerz.com/validator/api/validationserverAPI.php';
@@ -132,9 +134,23 @@ class PaymentService {
       env.SSLC.STORE_PASSWD,
       !env.SSLC.IS_SANDBOX
     );
-    const apiResponse = await sslcz.init(sslData);
+    const initResult = await initSslcommerzOrDemo({
+      sslcz,
+      sslData,
+      effectiveApiUrl,
+      demoContext: {
+        kind: 'order',
+        tran_id,
+        userId: user._id.toString(),
+        amount: order.totalAmount,
+        orderId: order._id.toString(),
+        title: sslData.product_name,
+        customerName: sslData.cus_name,
+      },
+    });
 
-    if (!apiResponse?.GatewayPageURL) {
+    if (!initResult?.GatewayPageURL) {
+      const apiResponse = initResult?.apiResponse;
       console.error('[PaymentService] SSLCommerz init failed:', {
         status: apiResponse?.status,
         failedreason: apiResponse?.failedreason,
@@ -167,8 +183,9 @@ class PaymentService {
     await order.save();
 
     return {
-      GatewayPageURL: apiResponse.GatewayPageURL,
+      GatewayPageURL: initResult.GatewayPageURL,
       tran_id: tran_id,
+      demoMode: initResult.isDemoGateway,
     };
   }
 
@@ -229,13 +246,72 @@ class PaymentService {
       return { success: true, message: 'Payment already processed for this order.' };
     }
 
+    return this.settleOrderEscrowTransaction({
+      orderId: order._id,
+      tranId: sslTranId,
+      valId: val_id,
+      historyNote: `Payment verified via SSLCommerz (val_id: ${val_id}). Funds escrowed.`,
+      depositDescription: `SSLCommerz payment received for order #${order._id} (TXN: ${sslTranId})`,
+      reqMarkFailed,
+    });
+  }
+
+  /**
+   * Settles a sandbox demo gateway checkout for an order after HMAC token verification.
+   */
+  static async settleDemoOrderPayment({ orderId, tranId, buyerId, amount, methodLabel = 'Sandbox Demo' }) {
+    if (!mongoose.isValidObjectId(orderId) || typeof tranId !== 'string' || !tranId.trim()) {
+      return { success: false, message: 'Invalid demo order session.' };
+    }
+
+    const order = await Order.findById(orderId);
+    if (!order) {
+      return { success: false, message: 'Order not found.' };
+    }
+    if (order.buyer.toString() !== String(buyerId)) {
+      return { success: false, message: 'Order ownership mismatch.' };
+    }
+    if (order.paymentStatus === 'ESCROWED') {
+      return { success: true, alreadyProcessed: true, message: 'Payment already processed for this order.' };
+    }
+    if (order.paymentStatus !== 'PENDING' || order.escrowStatus !== 'PENDING_PAYMENT') {
+      return { success: false, message: 'Order payment is no longer pending.' };
+    }
+    if ((order.sslcommerz?.tran_id || '').trim() !== tranId.trim()) {
+      return { success: false, message: 'Superseded payment session.' };
+    }
+    if (Math.abs(order.totalAmount - Number(amount)) > 0.01) {
+      return { success: false, message: 'Order amount mismatch.' };
+    }
+
+    const demoValId = `DEMO_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    return this.settleOrderEscrowTransaction({
+      orderId: order._id,
+      tranId: tranId.trim(),
+      valId: demoValId,
+      historyNote: `Demo gateway payment authorized (${methodLabel}, val_id: ${demoValId}). Funds escrowed.`,
+      depositDescription: `Demo gateway payment (${methodLabel}) for order #${order._id} (TXN: ${tranId.trim()})`,
+    });
+  }
+
+  /**
+   * Shared MongoDB ACID transaction transitioning a PENDING order into LOCKED escrow.
+   */
+  static async settleOrderEscrowTransaction({
+    orderId,
+    tranId,
+    valId,
+    historyNote,
+    depositDescription,
+    reqMarkFailed,
+  }) {
     const session = await mongoose.startSession();
     session.startTransaction();
 
     try {
-      const sessionOrder = await Order.findById(order._id).session(session);
+      const sessionOrder = await Order.findById(orderId).session(session);
       if (!sessionOrder) {
-        throw new Error(`Order ${order._id} disappeared during transaction.`);
+        throw new Error(`Order ${orderId} disappeared during transaction.`);
       }
 
       if (sessionOrder.paymentStatus !== 'PENDING') {
@@ -243,16 +319,12 @@ class PaymentService {
         return { success: true, message: 'Payment already processed (concurrent).' };
       }
 
-      sessionOrder.transitionEscrow(
-        'LOCKED',
-        { _id: null, role: 'system' },
-        `Payment verified via SSLCommerz (val_id: ${val_id}). Funds escrowed.`
-      );
+      sessionOrder.transitionEscrow('LOCKED', { _id: null, role: 'system' }, historyNote);
 
       sessionOrder.paymentStatus = 'ESCROWED';
       sessionOrder.sslcommerz = {
-        tran_id: sslTranId,
-        val_id: val_id,
+        tran_id: tranId,
+        val_id: valId,
         paidAt: new Date(),
       };
 
@@ -267,7 +339,7 @@ class PaymentService {
         operation: 'increment',
         orderId: sessionOrder._id,
         initiatedBy: sessionOrder.buyer,
-        description: `SSLCommerz payment received for order #${sessionOrder._id} (TXN: ${sslTranId})`,
+        description: depositDescription,
       });
 
       // Step 2: Lock funds from balance into escrow
